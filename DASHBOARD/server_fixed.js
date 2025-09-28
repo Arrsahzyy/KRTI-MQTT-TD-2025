@@ -376,6 +376,7 @@ class ServerState {
             current: null, 
             power: null,
             lastUpdate: 0,
+            lastBroadcast: 0, // Track last broadcast time for 1Hz throttling
             timeout: 2000 // 2 seconds timeout for complete electrical data
         };
         this.reset();
@@ -928,7 +929,7 @@ async function convertMQTToTelemetry(mqttData) {
 }
 
 // =============================================================================
-// ELECTRICAL DATA BUFFER MANAGEMENT
+// ELECTRICAL DATA BUFFER MANAGEMENT WITH 1HZ THROTTLING
 // =============================================================================
 function handleElectricalDataBuffer(telemetryData) {
     const now = Date.now();
@@ -961,14 +962,28 @@ function handleElectricalDataBuffer(telemetryData) {
     // Check if data is fresh (within timeout)
     const dataIsFresh = (now - serverState.electricalBuffer.lastUpdate) < serverState.electricalBuffer.timeout;
     
-    // Broadcast if we have complete and fresh electrical data
-    if (hasCompleteData && dataIsFresh) {
+    // 1Hz THROTTLING: Only broadcast complete electrical data once per second
+    if (!serverState.electricalBuffer.lastBroadcast) {
+        serverState.electricalBuffer.lastBroadcast = 0;
+    }
+    
+    const timeSinceLastBroadcast = now - serverState.electricalBuffer.lastBroadcast;
+    const throttleInterval = 1000; // 1 second = 1 Hz
+    
+    // Broadcast if we have complete and fresh electrical data AND enough time has passed
+    if (hasCompleteData && dataIsFresh && timeSinceLastBroadcast >= throttleInterval) {
         shouldBroadcast = true;
-        logger.debug('MQTT', 'Electrical data complete and fresh - broadcasting', {
+        serverState.electricalBuffer.lastBroadcast = now;
+        logger.debug('MQTT', 'Electrical data complete and throttled (1Hz) - broadcasting', {
             voltage: serverState.electricalBuffer.voltage,
             current: serverState.electricalBuffer.current,
             power: serverState.electricalBuffer.power,
-            age: now - serverState.electricalBuffer.lastUpdate
+            timeSinceLastBroadcast: timeSinceLastBroadcast
+        });
+    } else if (hasCompleteData && dataIsFresh) {
+        logger.debug('MQTT', 'Electrical data complete but throttled - skipping broadcast', {
+            timeSinceLastBroadcast: timeSinceLastBroadcast,
+            throttleInterval: throttleInterval
         });
     }
     

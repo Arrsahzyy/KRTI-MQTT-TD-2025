@@ -715,8 +715,8 @@
     }
     createChart();
 
-    // --- Chart Update Function ---
-    function updateChart(label, voltageData, currentData, powerData) {
+    // --- Electrical Chart Update Function (namespace protected to avoid conflict) ---
+    window.updateElectricalMonitoringChart = function(label, voltageData, currentData, powerData) {
         if (appState.chartPaused) return;
         
         // Validate and parse data to ensure they are numbers
@@ -724,31 +724,44 @@
         const current = parseFloat(currentData) || 0;
         const power = parseFloat(powerData) || 0;
         
-        console.log('📊 [UPDATE] Received data:', { voltage, current, power });
+        console.log('📊 [ELEC-UPDATE] Received electrical data:', { voltage, current, power });
         
         // Ensure chart exists before updating
         if (!sensorChart) {
-            console.warn('⚠️ [UPDATE] Chart not ready, skipping update');
+            console.warn('⚠️ [ELEC-UPDATE] Electrical chart not ready, skipping update');
             return;
         }
         
-        // Add to chart
-        sensorChart.data.labels.push(label);
+        // STRICT TIMESTAMP VALIDATION - ensure label is actually a time string, not chart name
+        let timeLabel = label;
+        if (typeof label !== 'string' || label.includes('Chart') || label.includes('chart')) {
+            console.warn('⚠️ [ELEC-UPDATE] Invalid timestamp received (possibly chart name), generating new timestamp:', label);
+            const timestamp = new Date();
+            timeLabel = timestamp.toLocaleTimeString('en-US', {
+                hour12: false,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+        }
+        
+        // Add to chart with validated timestamp
+        sensorChart.data.labels.push(timeLabel);
         sensorChart.data.datasets[0].data.push(voltage);
         sensorChart.data.datasets[1].data.push(current);
         sensorChart.data.datasets[2].data.push(power);
         
         // Add to appState with validated data
         appState.chartData.push({ 
-            timestamp: label, 
+            timestamp: timeLabel, 
             voltage: voltage, 
             current: current, 
             power: power 
         });
         
         // Debug log with validated data
-        console.log('📊 [UPDATE] Chart data updated:', { voltage, current, power });
-        console.log('📊 [UPDATE] Total data points:', appState.chartData.length);
+        console.log('📊 [ELEC-UPDATE] Electrical chart data updated:', { voltage, current, power, timeLabel });
+        console.log('📊 [ELEC-UPDATE] Total electrical data points:', appState.chartData.length);
         
         // Keep chart clean, show last 20 data points
         const maxPoints = appState.maxPoints;
@@ -758,36 +771,44 @@
             appState.chartData.shift();
         }
         
-        // Auto-scale power axis (y1) berdasarkan data aktual untuk rentang daya rendah (1-10W)
+        // FIXED SCALING to prevent volatility from constant auto-scaling
+        // Use stable, fixed ranges for UAV electrical monitoring to prevent visual volatility
+        const currentVoltageMax = sensorChart.options.scales.y.max;
+        const currentPowerMax = sensorChart.options.scales.y1.max;
+        
+        // Only update scales if data significantly exceeds current range (prevent constant rescaling)
         const powerValues = sensorChart.data.datasets[2].data.filter(val => val !== null && val > 0);
         if (powerValues.length > 0) {
             const maxPower = Math.max(...powerValues);
-            let newMaxScale = 10; // Default maximum untuk daya rendah
-            let newStepSize = 1; // Default step size untuk daya rendah
             
-            // Tentukan skala yang tepat berdasarkan data maksimum untuk daya rendah
-            if (maxPower <= 2) {
-                newMaxScale = 3;
-                newStepSize = 0.5;
-            } else if (maxPower <= 5) {
-                newMaxScale = 6;
-                newStepSize = 1;
-            } else if (maxPower <= 8) {
-                newMaxScale = 10;
-                newStepSize = 1;
-            } else if (maxPower <= 15) {
-                newMaxScale = 20;
-                newStepSize = 2;
-            } else {
-                newMaxScale = Math.ceil(maxPower / 5) * 5 + 5; // Round up to nearest 5 + buffer
-                newStepSize = Math.max(1, Math.floor(newMaxScale / 10));
-            }
-            
-            // Update skala jika perlu dengan step yang realistis untuk daya rendah
-            if (sensorChart.options.scales.y1.max !== newMaxScale) {
-                sensorChart.options.scales.y1.max = newMaxScale;
-                sensorChart.options.scales.y1.ticks.stepSize = newStepSize;
-                console.log(`📊 [SCALE] Power axis auto-scaled to ${newMaxScale}W (step: ${newStepSize}W) - optimized for low power UAV`);
+            // Only rescale if power exceeds 90% of current scale (stability buffer)
+            if (maxPower > currentPowerMax * 0.9) {
+                let newMaxScale, newStepSize;
+                
+                // Stable scaling ranges for UAV power levels
+                if (maxPower <= 3) {
+                    newMaxScale = 5;
+                    newStepSize = 0.5;
+                } else if (maxPower <= 6) {
+                    newMaxScale = 8;
+                    newStepSize = 1;
+                } else if (maxPower <= 10) {
+                    newMaxScale = 12;
+                    newStepSize = 1;
+                } else if (maxPower <= 15) {
+                    newMaxScale = 20;
+                    newStepSize = 2;
+                } else {
+                    newMaxScale = Math.ceil(maxPower / 5) * 5 + 5; // Round up to nearest 5 + buffer
+                    newStepSize = Math.max(1, Math.floor(newMaxScale / 10));
+                }
+                
+                // Only update if significantly different to prevent constant rescaling
+                if (Math.abs(currentPowerMax - newMaxScale) > 2) {
+                    sensorChart.options.scales.y1.max = newMaxScale;
+                    sensorChart.options.scales.y1.ticks.stepSize = newStepSize;
+                    console.log(`📊 [STABLE-SCALE] Power axis rescaled to ${newMaxScale}W (step: ${newStepSize}W) - stable scaling`);
+                }
             }
         }
         
@@ -805,8 +826,58 @@
     }
 
     // Function to update chart from external data (dari script.js)
+    // THROTTLED to 1 Hz (1000ms) to match ESP32 data rate with STABILITY FILTERING
     window.updateElectricalChart = function(voltage, current, power) {
-        console.log('⚡ [MAIN] Received electrical data:', { voltage, current, power });
+        const now = Date.now();
+        
+        // Throttle updates to 1 Hz (1000ms) to match ESP32 transmission rate
+        if (now - lastESP32DataTime < 1000) {
+            console.log('⚡ [THROTTLE] Skipping update - too frequent (< 1s since last update)');
+            return;
+        }
+        
+        // STABILITY FILTERING: Validate data quality to prevent volatility
+        const validVoltage = parseFloat(voltage) || 0;
+        const validCurrent = parseFloat(current) || 0;
+        const validPower = parseFloat(power) || 0;
+        
+        // Reject obviously invalid data that could cause volatility
+        if (validVoltage < 0 || validVoltage > 25 || 
+            validCurrent < 0 || validCurrent > 10 || 
+            validPower < 0 || validPower > 100) {
+            console.log('⚡ [FILTER] Rejecting invalid data:', { voltage: validVoltage, current: validCurrent, power: validPower });
+            return;
+        }
+        
+        // Simple smoothing: Track last values to prevent sudden spikes
+        if (!window.lastValidData) {
+            window.lastValidData = { voltage: validVoltage, current: validCurrent, power: validPower };
+        }
+        
+        // Anti-spike filter: Reject data that changes too dramatically (>50% in one reading)
+        const voltageChange = Math.abs(validVoltage - window.lastValidData.voltage) / window.lastValidData.voltage;
+        const currentChange = Math.abs(validCurrent - window.lastValidData.current) / (window.lastValidData.current || 0.1);
+        const powerChange = Math.abs(validPower - window.lastValidData.power) / (window.lastValidData.power || 0.1);
+        
+        if (voltageChange > 0.5 || currentChange > 0.5 || powerChange > 0.5) {
+            console.log('⚡ [ANTI-SPIKE] Rejecting volatile data - change too large:', {
+                voltageChange: (voltageChange * 100).toFixed(1) + '%',
+                currentChange: (currentChange * 100).toFixed(1) + '%',
+                powerChange: (powerChange * 100).toFixed(1) + '%'
+            });
+            return;
+        }
+        
+        console.log('⚡ [MAIN] Accepted stable electrical data (1Hz throttled):', { 
+            voltage: validVoltage, 
+            current: validCurrent, 
+            power: validPower 
+        });
+        
+        // Update last valid data for next comparison
+        window.lastValidData = { voltage: validVoltage, current: validCurrent, power: validPower };
+        lastESP32DataTime = now;
+        window.hasReceivedESP32Data = true;
         
         // Ensure Chart.js is ready
         if (!sensorChart) {
@@ -815,16 +886,16 @@
         }
         
         if (sensorChart) {
-            console.log('⚡ [MAIN] Chart exists, calling updateChart...');
+            console.log('⚡ [MAIN] Chart exists, calling updateElectricalMonitoringChart...');
             // Format timestamp to show only HH:MM:SS for better display
-            const now = new Date();
-            const timeString = now.toLocaleTimeString('en-US', {
+            const timestamp = new Date();
+            const timeString = timestamp.toLocaleTimeString('en-US', {
                 hour12: false,
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit'
             });
-            updateChart(timeString, voltage, current, power);
+            window.updateElectricalMonitoringChart(timeString, validVoltage, validCurrent, validPower);
         } else {
             console.error('❌ [MAIN] Chart still not available after initialization attempt');
         }
@@ -833,120 +904,32 @@
     // Global flag untuk memastikan chart sudah ready
     window.chartReady = false;
     
-    // Enhanced telemetry integration - listen for telemetry updates from script.js
-    window.addEventListener('telemetryUpdate', function(event) {
-        const data = event.detail;
-        if (data && data.battery_voltage !== undefined) {
-            console.log('📡 [EVENT] Telemetry event received in Chart.js:', data);
-            window.updateElectricalChart(
-                parseFloat(data.battery_voltage) || 0,
-                parseFloat(data.battery_current) || 0, 
-                parseFloat(data.battery_power) || 0
-            );
-        }
-    });    // Direct call dari script.js dengan robust error handling
+    // DISABLED: telemetryUpdate event listener - causes duplicate chart updates
+    // This was causing volatility by updating charts multiple times from different sources
+    console.log('📡 [EVENT] telemetryUpdate listener DISABLED to prevent duplicate updates');
+    
+    // DISABLED: updateElectricalMonitoring function - causes duplicate chart updates  
+    // This was creating volatility by calling updateElectricalChart multiple times
+    console.log('🔌 [DIRECT] updateElectricalMonitoring function DISABLED to prevent duplicates');
+    
     window.updateElectricalMonitoring = function(telemetryData) {
-        if (!telemetryData) {
-            console.log('⚠️ [DIRECT] No telemetry data provided');
-            return;
-        }
-        
-        console.log('🔌 [DIRECT] Direct telemetry update:', telemetryData);
-        
-        const voltage = parseFloat(telemetryData.battery_voltage) || 0;
-        const current = parseFloat(telemetryData.battery_current) || 0;
-        const power = parseFloat(telemetryData.battery_power) || 0;
-        
-        console.log('🔌 [DIRECT] Parsed values:', { voltage, current, power });
-        
-        // Log telemetry activity
-        if (window.activityLogger) {
-            window.activityLogger.logTelemetryUpdate({
-                voltage: voltage,
-                current: current,
-                power: power,
-                timestamp: new Date().toISOString()
-            });
-        }
-        
-        // Validasi data - jika ada nilai yang valid
-        if (voltage > 0 || current > 0 || power > 0) {
-            // Pastikan chart ready sebelum update
-            if (!window.chartReady) {
-                console.log('🔌 [DIRECT] Chart not ready, waiting...');
-                setTimeout(() => {
-                    window.updateElectricalChart(voltage, current, power);
-                }, 500);
-            } else {
-                console.log('🔌 [DIRECT] Chart ready, calling updateElectricalChart');
-                window.updateElectricalChart(voltage, current, power);
-            }
-            
-            // DISABLED: Force stats update - handled by ElectricalStatsManager
-            console.log('🔌 [DIRECT] ElectricalStatsManager handles stats update');
-        } else {
-            console.log('⚠️ [DIRECT] All values are zero or invalid:', { voltage, current, power });
-            
-            // Even if data is zero, still try to update the chart to show zero values
-            if (window.chartReady && window.updateElectricalChart) {
-                console.log('🔌 [DIRECT] Updating chart with zero values');
-                window.updateElectricalChart(voltage, current, power);
-            }
-        }
+        console.log('🔌 [DIRECT] updateElectricalMonitoring called but DISABLED (preventing volatility)');
+        // Function disabled to prevent duplicate chart updates that cause volatility
+        return;
     };
 
     // DISABLED: Force stats monitoring yang menyebabkan konflik
     // ElectricalStatsManager handles all electrical stats updates
     console.log('� [CHART] Chart monitoring disabled - ElectricalStatsManager handles electrical stats');
 
-    // --- Data Simulation (Backup jika tidak ada data dari script.js) ---
-    let simInterval = setInterval(() => {
-        if (!appState.chartPaused && (!window.demoDataGenerator || !window.demoDataGenerator.isRunning)) {
-            const voltage = +(15.5 + (Math.random() - 0.5) * 3).toFixed(2); // 14.0-17.0V untuk UAV
-            const current = +(0.15 + Math.random() * 0.3).toFixed(2); // 0.15-0.45A untuk UAV low power
-            const power = +(voltage * current).toFixed(2);
-            
-            console.log('🎲 [SIM] Using simulated data:', { voltage, current, power });
-            // Format timestamp to show only HH:MM:SS for better display
-            const now = new Date();
-            const timeString = now.toLocaleTimeString('en-US', {
-                hour12: false,
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit'
-            });
-            updateChart(timeString, voltage, current, power);
-        }
-    }, 3000); // Every 3 seconds for more frequent updates
+    // DISABLED: Data simulation and HTTP polling - only use MQTT ESP32 data
+    console.log('📊 [CHART] Simulation and HTTP polling disabled - waiting for ESP32 MQTT data only');
     
-    // DIREKTA HTTP POLLING as backup for socket.io
-    let httpPollingInterval = setInterval(async () => {
-        try {
-            const response = await fetch('/api/telemetry');
-            if (response.ok) {
-                const data = await response.json();
-                console.log('🌐 [HTTP] Received data via HTTP polling:', data);
-                
-                if (data && data.battery_voltage !== undefined) {
-                    // Disable simulation when real data comes in
-                    if (simInterval) {
-                        clearInterval(simInterval);
-                        simInterval = null;
-                        console.log('🎲 [SIM] Simulation disabled - real data received via HTTP');
-                    }
-                    
-                    window.updateElectricalChart(
-                        parseFloat(data.battery_voltage) || 0,
-                        parseFloat(data.battery_current) || 0,
-                        parseFloat(data.battery_power) || 0
-                    );
-                }
-            }
-        } catch (error) {
-            console.log('🌐 [HTTP] HTTP polling failed:', error.message);
-            // Don't spam errors, this is just a backup
-        }
-    }, 5000); // Poll every 5 seconds as backup
+    // Track if we've received ESP32 data to prevent fallback activation
+    window.hasReceivedESP32Data = false;
+    
+    // Only allow data from ESP32 MQTT (1 Hz rate matching ESP32 transmission)
+    let lastESP32DataTime = 0;
 
     // DISABLED: Force initial data - ElectricalStatsManager will handle real data
     console.log('🚀 [INIT] Waiting for real telemetry data via ElectricalStatsManager');

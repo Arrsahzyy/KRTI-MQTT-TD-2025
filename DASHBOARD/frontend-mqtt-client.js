@@ -303,7 +303,7 @@ class FrontendMQTTClient {
     }
     
     /**
-     * Process Current data
+     * Process Current data with 1Hz throttling
      */
     processCurrentData(current) {
         // Store untuk statistik
@@ -311,21 +311,7 @@ class FrontendMQTTClient {
             window.lastCurrent = current;
         }
         
-        // Update chart jika ada
-        if (window.currentChart && window.currentChart.updateSeries) {
-            let currentData = [...(window.currentChart.w.config.series[0].data || [])];
-            currentData.push([Date.now(), current]);
-            
-            // Batasi data untuk performance
-            const maxDataPoints = 100;
-            if (currentData.length > maxDataPoints) {
-                currentData = currentData.slice(-maxDataPoints);
-            }
-            
-            window.currentChart.updateSeries([{ data: currentData }]);
-        }
-        
-        // Update statistik
+        // Update statistik (always update stats, but throttle chart updates)
         if (window.currentStats) {
             window.currentStats.sum += current;
             window.currentStats.count++;
@@ -338,6 +324,16 @@ class FrontendMQTTClient {
             window.updateSummary();
         }
         
+        // Store current data for electrical buffer (to be combined with voltage & power)
+        if (!window.electricalBuffer) {
+            window.electricalBuffer = {};
+        }
+        window.electricalBuffer.current = current;
+        window.electricalBuffer.currentTime = Date.now();
+        
+        // Try to update electrical chart with complete data
+        this.tryUpdateElectricalChart();
+        
         // Broadcast event
         window.dispatchEvent(new CustomEvent('mqttCurrentUpdate', {
             detail: { current, timestamp: Date.now() }
@@ -347,7 +343,7 @@ class FrontendMQTTClient {
     }
     
     /**
-     * Process Voltage data
+     * Process Voltage data with 1Hz throttling
      */
     processVoltageData(voltage) {
         // Store untuk statistik
@@ -355,20 +351,7 @@ class FrontendMQTTClient {
             window.lastVoltage = voltage;
         }
         
-        // Update chart jika ada
-        if (window.voltageChart && window.voltageChart.updateSeries) {
-            let voltageData = [...(window.voltageChart.w.config.series[0].data || [])];
-            voltageData.push([Date.now(), voltage]);
-            
-            const maxDataPoints = 100;
-            if (voltageData.length > maxDataPoints) {
-                voltageData = voltageData.slice(-maxDataPoints);
-            }
-            
-            window.voltageChart.updateSeries([{ data: voltageData }]);
-        }
-        
-        // Update statistik
+        // Update statistik (always update stats, but throttle chart updates)
         if (window.voltageStats) {
             window.voltageStats.sum += voltage;
             window.voltageStats.count++;
@@ -381,6 +364,16 @@ class FrontendMQTTClient {
             window.updateSummary();
         }
         
+        // Store voltage data for electrical buffer (to be combined with current & power)
+        if (!window.electricalBuffer) {
+            window.electricalBuffer = {};
+        }
+        window.electricalBuffer.voltage = voltage;
+        window.electricalBuffer.voltageTime = Date.now();
+        
+        // Try to update electrical chart with complete data
+        this.tryUpdateElectricalChart();
+        
         // Broadcast event
         window.dispatchEvent(new CustomEvent('mqttVoltageUpdate', {
             detail: { voltage, timestamp: Date.now() }
@@ -390,7 +383,7 @@ class FrontendMQTTClient {
     }
     
     /**
-     * Process Power data
+     * Process Power data with 1Hz throttling
      */
     processPowerData(power) {
         // Store untuk statistik
@@ -398,20 +391,7 @@ class FrontendMQTTClient {
             window.lastPower = power;
         }
         
-        // Update chart jika ada
-        if (window.powerChart && window.powerChart.updateSeries) {
-            let powerData = [...(window.powerChart.w.config.series[0].data || [])];
-            powerData.push([Date.now(), power]);
-            
-            const maxDataPoints = 100;
-            if (powerData.length > maxDataPoints) {
-                powerData = powerData.slice(-maxDataPoints);
-            }
-            
-            window.powerChart.updateSeries([{ data: powerData }]);
-        }
-        
-        // Update statistik
+        // Update statistik (always update stats, but throttle chart updates)
         if (window.powerStats) {
             window.powerStats.sum += power;
             window.powerStats.count++;
@@ -423,6 +403,16 @@ class FrontendMQTTClient {
         if (window.updateSummary) {
             window.updateSummary();
         }
+        
+        // Store power data for electrical buffer (to be combined with voltage & current)
+        if (!window.electricalBuffer) {
+            window.electricalBuffer = {};
+        }
+        window.electricalBuffer.power = power;
+        window.electricalBuffer.powerTime = Date.now();
+        
+        // Try to update electrical chart with complete data
+        this.tryUpdateElectricalChart();
         
         // Broadcast event
         window.dispatchEvent(new CustomEvent('mqttPowerUpdate', {
@@ -674,6 +664,83 @@ class FrontendMQTTClient {
             console.log('⚠️ [FRONTEND-MQTT] GPS timeout - no signal received for 15 seconds');
             this.updateGPSStatus('no_signal');
         }, 15000);
+    }
+    
+    /**
+     * Try to update electrical chart with complete data (voltage, current, power)
+     * Only updates when we have all three values within reasonable time window
+     * ENHANCED with stability filtering to prevent volatility
+     */
+    tryUpdateElectricalChart() {
+        if (!window.electricalBuffer) return;
+        
+        const now = Date.now();
+        const maxAge = 3000; // 3 seconds max age for data to be considered "complete" (more lenient)
+        
+        // Check if we have all three electrical values
+        const hasVoltage = window.electricalBuffer.voltage !== undefined && 
+                          (now - (window.electricalBuffer.voltageTime || 0)) < maxAge;
+        const hasCurrent = window.electricalBuffer.current !== undefined && 
+                          (now - (window.electricalBuffer.currentTime || 0)) < maxAge;
+        const hasPower = window.electricalBuffer.power !== undefined && 
+                        (now - (window.electricalBuffer.powerTime || 0)) < maxAge;
+        
+        // Only update chart if we have complete data set
+        if (hasVoltage && hasCurrent && hasPower) {
+            // Throttle to 1Hz (1000ms) to match ESP32 rate
+            if (!window.lastElectricalChartUpdate) {
+                window.lastElectricalChartUpdate = 0;
+            }
+            
+            if (now - window.lastElectricalChartUpdate >= 1000) {
+                // STABILITY CHECK: Only update if data is reasonable and stable
+                const voltage = window.electricalBuffer.voltage;
+                const current = window.electricalBuffer.current;
+                const power = window.electricalBuffer.power;
+                
+                // Validate data ranges for UAV (prevent obviously wrong data from causing volatility)
+                if (voltage >= 8 && voltage <= 25 && 
+                    current >= 0 && current <= 5 && 
+                    power >= 0 && power <= 50) {
+                    
+                    console.log('⚡ [MQTT-STABLE] Updating electrical chart with validated stable data:', {
+                        voltage: voltage,
+                        current: current,
+                        power: power
+                    });
+                    
+                    // Update the electrical monitoring chart
+                    if (window.updateElectricalChart) {
+                        window.updateElectricalChart(voltage, current, power);
+                    }
+                    
+                    window.lastElectricalChartUpdate = now;
+                    
+                } else {
+                    console.log('⚡ [MQTT-INVALID] Rejecting out-of-range electrical data:', {
+                        voltage: voltage,
+                        current: current,
+                        power: power
+                    });
+                }
+                
+                // Clear buffer after processing (whether accepted or rejected)
+                window.electricalBuffer = {};
+            } else {
+                console.log('⚡ [MQTT-THROTTLE] Skipping electrical chart update - too frequent');
+            }
+        } else {
+            console.log('⚡ [MQTT-INCOMPLETE] Waiting for complete electrical data:', {
+                hasVoltage: hasVoltage,
+                hasCurrent: hasCurrent,
+                hasPower: hasPower,
+                ages: {
+                    voltage: hasVoltage ? now - window.electricalBuffer.voltageTime : 'N/A',
+                    current: hasCurrent ? now - window.electricalBuffer.currentTime : 'N/A',
+                    power: hasPower ? now - window.electricalBuffer.powerTime : 'N/A'
+                }
+            });
+        }
     }
     
     /**
