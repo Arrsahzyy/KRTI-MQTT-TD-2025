@@ -59,7 +59,7 @@ body::-webkit-scrollbar {
     /* Chart Colors */
     --chart-red: #F43F5E;        /* Voltage (V) */
     --chart-blue: #60A5FA;       /* Current (A) */
-    --chart-dashed: #E6C70E;     /* Threshold (13.5V) */
+    --chart-dashed: #E6C70E;     /* Threshold (17.5V) */
     --gridline: #2A4369;         /* garis grid chart tipis */
     
     /* Legacy Support (backward compatibility) */
@@ -1207,6 +1207,33 @@ canvas {
     animation: numberPulse 0.5s ease;
 }
 
+/* Speed-specific styling */
+.data-value.speed-low {
+    color: var(--text-muted);
+}
+
+.data-value.speed-medium {
+    color: var(--accent-gold);
+}
+
+.data-value.speed-high {
+    color: var(--error-color);
+    animation: speedPulse 2s infinite;
+}
+
+/* Speed trend indicators */
+.data-trend.trend-up {
+    color: var(--state-success);
+}
+
+.data-trend.trend-down {
+    color: var(--state-warning);
+}
+
+.data-trend.trend-stable {
+    color: var(--text-muted);
+}
+
 .data-trend {
     font-size: 15px;
     color: var(--success-color);
@@ -1925,6 +1952,14 @@ canvas {
     min-height: 250px; /* Increased minimum height for better content display */
     max-height: 350px; /* Increased maximum height */
     overflow-y: auto; /* Allow vertical scrolling if needed */
+    /* Hide scrollbar while maintaining scroll functionality */
+    scrollbar-width: none; /* Firefox */
+    -ms-overflow-style: none; /* Internet Explorer 10+ */
+}
+
+.system-status-card::-webkit-scrollbar {
+    width: 0px; /* Remove scrollbar space */
+    background: transparent; /* Optional: just make scrollbar invisible */
 }
 
 .status-items {
@@ -1934,6 +1969,14 @@ canvas {
     gap: 18px; /* Increased gap between items */
     height: 100%;
     overflow-y: auto; /* Allow scrolling */
+    /* Hide scrollbar while maintaining scroll functionality */
+    scrollbar-width: none; /* Firefox */
+    -ms-overflow-style: none; /* Internet Explorer 10+ */
+}
+
+.status-items::-webkit-scrollbar {
+    width: 0px; /* Remove scrollbar space */
+    background: transparent; /* Optional: just make scrollbar invisible */
 }
 
 .status-item.animated-status {
@@ -2482,6 +2525,19 @@ canvas {
 @keyframes numberPulse {
     0%, 100% { transform: scale(1); }
     50% { transform: scale(1.05); color: var(--accent-color); }
+}
+
+@keyframes speedPulse {
+    0%, 100% { 
+        transform: scale(1); 
+        text-shadow: 0 0 5px rgba(229, 62, 62, 0.3);
+    }
+    50% { 
+        transform: scale(1.02); 
+        text-shadow: 
+            0 0 8px rgba(229, 62, 62, 0.6),
+            0 0 16px rgba(229, 62, 62, 0.4);
+    }
 }
 
 @keyframes modalSlideIn {

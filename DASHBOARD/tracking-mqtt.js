@@ -67,6 +67,13 @@ let mqttClient = null;
 function initializeTrackingSystem() {
     console.log('🚁 [TRACKING-MQTT] Initializing UAV Tracking System...');
     
+    // Initialize GPS position tracking variables
+    window.lastGPSPosition = null;
+    window.lastGPSTime = null;
+    window.lastDisplayedSpeed = 0;
+    window.lastDisplayedLat = null;
+    window.lastDisplayedLon = null;
+    
     // Initialize map connection (to existing FlightMap)
     initializeMap();
     
@@ -86,6 +93,7 @@ function initializeTrackingSystem() {
     checkBufferedGPSData();
     
     console.log('✅ [TRACKING-MQTT] UAV Tracking System initialized successfully!');
+    console.log('🚀 [TRACKING-MQTT] Speed calculation based on GPS position changes enabled');
     console.log('🗺️ [TRACKING-MQTT] Auto-follow enabled - aircraft position will be tracked on map');
 }
 
@@ -270,18 +278,38 @@ function handleGPSData(message) {
         let speed = 0;
         let deltaTime = 0;
 
-        // Only calculate tracking metrics if tracking is active
-        if (tracking && trackPoints.length > 0) {
-            const last = trackPoints[trackPoints.length - 1];
-            distance = haversineDistance([last.lat, last.lng], latlng);
-            deltaTime = (currentTime - lastPointTime) / 1000;
-            speed = deltaTime > 0 ? (distance / (deltaTime / 3600)) : 0;
+        // Calculate speed for BOTH tracking and display purposes
+        if (window.lastGPSPosition && window.lastGPSTime) {
+            const lastCoords = [window.lastGPSPosition.lat, window.lastGPSPosition.lng];
+            distance = haversineDistance(lastCoords, latlng);
+            deltaTime = (currentTime - window.lastGPSTime) / 1000;
+            
+            // Only calculate speed if time difference is reasonable (0.5s to 30s)
+            if (deltaTime >= 0.5 && deltaTime <= 30) {
+                speed = (distance / deltaTime) * 3600; // Convert km/s to km/h
+                console.log(`📏 [SPEED CALC] Distance: ${distance.toFixed(4)} km, Time: ${deltaTime.toFixed(2)}s, Speed: ${speed.toFixed(2)} km/h`);
+            } else {
+                console.log(`⏰ [SPEED CALC] Time delta out of range: ${deltaTime.toFixed(2)}s - using previous speed`);
+                speed = window.lastCalculatedSpeed || 0;
+            }
+        } else {
+            console.log('🔄 [SPEED CALC] First GPS position - no speed calculation yet');
+        }
+        
+        // Store calculated speed for next iteration
+        window.lastCalculatedSpeed = speed;
 
+        // Store current position for next calculation
+        window.lastGPSPosition = { lat, lng };
+        window.lastGPSTime = currentTime;
+
+        // Only update tracking metrics if tracking is active
+        if (tracking && trackPoints.length > 0) {
             totalDistance += isNaN(distance) ? 0 : distance;
             totalTime += isNaN(deltaTime) ? 0 : deltaTime;
 
             // Update speed statistics
-            if (!isNaN(speed)) {
+            if (!isNaN(speed) && speed > 0) {
                 speedStats.sum += speed;
                 speedStats.count++;
                 speedStats.max = Math.max(speedStats.max, speed);
@@ -294,6 +322,10 @@ function handleGPSData(message) {
         }
 
         lastPointTime = currentTime;
+        
+        // Update telemetry display with calculated speed and GPS coordinates
+        updateTelemetrySpeed(speed);
+        updateTelemetryGPS(lat, lng);
         
         // Update summary
         updateSummary(speed);
@@ -422,10 +454,13 @@ function handleSpeedData(speed) {
         speedStats.max = Math.max(speedStats.max, speed);
         speedStats.min = Math.min(speedStats.min, speed);
 
+        // Update telemetry display with MQTT speed data
+        updateTelemetrySpeed(speed);
+        
         // Update summary
         updateSummary(speed);
         
-        console.log(`🏃 Speed: ${speed.toFixed(2)} km/h`);
+        console.log(`🏃 [MQTT] Speed: ${speed.toFixed(2)} km/h`);
     }
 }
 
@@ -516,6 +551,123 @@ function haversineDistance(coord1, coord2) {
 
 function toRad(deg) {
     return deg * Math.PI / 180;
+}
+
+// =============================================================================
+// TELEMETRY CARD UPDATE FUNCTIONS
+// =============================================================================
+function updateTelemetrySpeed(speed) {
+    const speedElement = document.getElementById('telemetry-speed');
+    const speedTrendElement = document.getElementById('speed-trend');
+    
+    if (speedElement) {
+        // Format speed with proper decimals
+        const formattedSpeed = isNaN(speed) || speed < 0.1 ? '0.0' : speed.toFixed(1);
+        speedElement.textContent = `${formattedSpeed} km/h`;
+        
+        // Add visual feedback for speed ranges
+        speedElement.classList.remove('speed-low', 'speed-medium', 'speed-high');
+        if (speed > 50) {
+            speedElement.classList.add('speed-high');
+        } else if (speed > 10) {
+            speedElement.classList.add('speed-medium');
+        } else {
+            speedElement.classList.add('speed-low');
+        }
+        
+        // Add pulsing effect for high speeds
+        if (speed > 50) {
+            speedElement.style.animation = 'speedPulse 2s infinite';
+        } else {
+            speedElement.style.animation = '';
+        }
+        
+        console.log(`🚀 [TELEMETRY] Speed display updated: ${formattedSpeed} km/h`);
+    }
+    
+    // Update speed trend indicator
+    if (speedTrendElement && window.lastDisplayedSpeed !== undefined) {
+        const trendIcon = speedTrendElement.querySelector('i');
+        if (trendIcon) {
+            speedTrendElement.classList.remove('trend-up', 'trend-down', 'trend-stable');
+            
+            const speedDiff = speed - window.lastDisplayedSpeed;
+            if (speedDiff > 1.0) {
+                trendIcon.className = 'fas fa-arrow-up';
+                speedTrendElement.classList.add('trend-up');
+                speedTrendElement.title = `Speed increased by ${speedDiff.toFixed(1)} km/h`;
+            } else if (speedDiff < -1.0) {
+                trendIcon.className = 'fas fa-arrow-down';
+                speedTrendElement.classList.add('trend-down');
+                speedTrendElement.title = `Speed decreased by ${Math.abs(speedDiff).toFixed(1)} km/h`;
+            } else {
+                trendIcon.className = 'fas fa-minus';
+                speedTrendElement.classList.add('trend-stable');
+                speedTrendElement.title = 'Speed stable';
+            }
+        }
+    }
+    
+    window.lastDisplayedSpeed = speed;
+}
+
+function updateTelemetryGPS(latitude, longitude) {
+    const latElement = document.getElementById('latitude');
+    const lonElement = document.getElementById('longitude');
+    const latTrendElement = document.getElementById('lat-trend');
+    const lonTrendElement = document.getElementById('lon-trend');
+    
+    if (latElement) {
+        const formattedLat = latitude.toFixed(6);
+        latElement.textContent = `${formattedLat}°`;
+        console.log(`🌍 [TELEMETRY] Latitude updated: ${formattedLat}°`);
+        
+        // Update latitude trend
+        if (latTrendElement && window.lastDisplayedLat !== undefined) {
+            const trendIcon = latTrendElement.querySelector('i');
+            if (trendIcon) {
+                latTrendElement.classList.remove('trend-up', 'trend-down', 'trend-stable');
+                
+                if (latitude > window.lastDisplayedLat + 0.00001) {
+                    trendIcon.className = 'fas fa-arrow-up';
+                    latTrendElement.classList.add('trend-up');
+                } else if (latitude < window.lastDisplayedLat - 0.00001) {
+                    trendIcon.className = 'fas fa-arrow-down';
+                    latTrendElement.classList.add('trend-down');
+                } else {
+                    trendIcon.className = 'fas fa-minus';
+                    latTrendElement.classList.add('trend-stable');
+                }
+            }
+        }
+        window.lastDisplayedLat = latitude;
+    }
+    
+    if (lonElement) {
+        const formattedLon = longitude.toFixed(6);
+        lonElement.textContent = `${formattedLon}°`;
+        console.log(`🌍 [TELEMETRY] Longitude updated: ${formattedLon}°`);
+        
+        // Update longitude trend
+        if (lonTrendElement && window.lastDisplayedLon !== undefined) {
+            const trendIcon = lonTrendElement.querySelector('i');
+            if (trendIcon) {
+                lonTrendElement.classList.remove('trend-up', 'trend-down', 'trend-stable');
+                
+                if (longitude > window.lastDisplayedLon + 0.00001) {
+                    trendIcon.className = 'fas fa-arrow-up';
+                    lonTrendElement.classList.add('trend-up');
+                } else if (longitude < window.lastDisplayedLon - 0.00001) {
+                    trendIcon.className = 'fas fa-arrow-down';
+                    lonTrendElement.classList.add('trend-down');
+                } else {
+                    trendIcon.className = 'fas fa-minus';
+                    lonTrendElement.classList.add('trend-stable');
+                }
+            }
+        }
+        window.lastDisplayedLon = longitude;
+    }
 }
 
 // =============================================================================

@@ -1071,7 +1071,7 @@ class ElectricalStatsManager {
                 
                 if (currentVoltage < 10.5) {
                     status = 'Voltage Drop';
-                } else if (currentVoltage > 13.5) {
+                } else if (currentVoltage > 17.5) {
                     status = 'Overvoltage';
                 } else if (avgCurrent > 15) {
                     status = 'Overcurrent';

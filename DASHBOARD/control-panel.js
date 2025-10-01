@@ -581,8 +581,17 @@ class EmergencyCutOffManager {
     }
     
     async sendEmergencyCutOff() {
-        // Simulate sending command to ESP32
+        // Send actual MQTT command to ESP32
         return new Promise((resolve) => {
+            // Check if MQTT client is available
+            if (!window.frontendMQTTClient || !window.frontendMQTTClient.isConnected) {
+                resolve({ 
+                    ok: false, 
+                    message: 'Tidak terhubung ke MQTT broker' 
+                });
+                return;
+            }
+            
             // Set timeout for 6 seconds
             const timeoutId = setTimeout(() => {
                 resolve({ 
@@ -591,25 +600,23 @@ class EmergencyCutOffManager {
                 });
             }, 6000);
             
-            // Simulate network delay and response
-            setTimeout(() => {
-                clearTimeout(timeoutId);
-                
-                // Simulate success/failure (90% success rate for demo)
-                const success = Math.random() > 0.1;
-                
-                if (success) {
+            // Send emergency command via MQTT
+            window.frontendMQTTClient.sendEmergencyCommand('on')
+                .then((result) => {
+                    clearTimeout(timeoutId);
                     resolve({ 
                         ok: true, 
-                        message: 'Relay emergency cutoff berhasil dijalankan' 
+                        message: 'Perintah emergency berhasil dikirim ke ESP32' 
                     });
-                } else {
+                })
+                .catch((error) => {
+                    clearTimeout(timeoutId);
+                    console.error('Emergency MQTT error:', error);
                     resolve({ 
                         ok: false, 
-                        message: 'Perangkat menolak perintah emergency' 
+                        message: 'Gagal mengirim perintah: ' + error.message 
                     });
-                }
-            }, 2000 + Math.random() * 2000); // 2-4 second delay
+                });
         });
     }
     
