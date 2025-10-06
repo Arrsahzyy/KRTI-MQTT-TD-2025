@@ -1221,6 +1221,20 @@ canvas {
     animation: speedPulse 2s infinite;
 }
 
+/* Speed fallback mode warning (Haversine calculation) */
+.data-value.speed-fallback {
+    color: var(--state-warning) !important;
+    opacity: 0.8;
+    border-left: 2px solid var(--state-warning);
+    padding-left: 8px;
+    animation: warningPulse 3s ease-in-out infinite;
+}
+
+@keyframes warningPulse {
+    0%, 100% { opacity: 0.8; }
+    50% { opacity: 1.0; }
+}
+
 /* Speed trend indicators */
 .data-trend.trend-up {
     color: var(--state-success);

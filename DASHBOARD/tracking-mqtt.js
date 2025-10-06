@@ -74,6 +74,14 @@ function initializeTrackingSystem() {
     window.lastDisplayedLat = null;
     window.lastDisplayedLon = null;
     
+    // ✅ FIX: Initialize speed tracking variables
+    window.lastReceivedGPSSpeed = undefined; // GPS module speed
+    window.lastGPSSpeedTime = 0; // Timestamp of last GPS speed
+    window.lastCalculatedSpeed = 0; // Fallback speed value
+    window.lastSpeedSource = 'Initializing'; // Track source for debugging
+    
+    console.log('✅ [INIT] Speed tracking variables initialized');
+    
     // Initialize map connection (to existing FlightMap)
     initializeMap();
     
@@ -277,27 +285,17 @@ function handleGPSData(message) {
         let distance = 0;
         let speed = 0;
         let deltaTime = 0;
+        let speedSource = 'none';
 
-        // Calculate speed for BOTH tracking and display purposes
+        // Calculate Haversine ONLY for tracking purposes (distance traveled)
+        // Speed display will be handled separately by handleSpeedData()
         if (window.lastGPSPosition && window.lastGPSTime) {
             const lastCoords = [window.lastGPSPosition.lat, window.lastGPSPosition.lng];
             distance = haversineDistance(lastCoords, latlng);
             deltaTime = (currentTime - window.lastGPSTime) / 1000;
             
-            // Only calculate speed if time difference is reasonable (0.5s to 30s)
-            if (deltaTime >= 0.5 && deltaTime <= 30) {
-                speed = (distance / deltaTime) * 3600; // Convert km/s to km/h
-                console.log(`📏 [SPEED CALC] Distance: ${distance.toFixed(4)} km, Time: ${deltaTime.toFixed(2)}s, Speed: ${speed.toFixed(2)} km/h`);
-            } else {
-                console.log(`⏰ [SPEED CALC] Time delta out of range: ${deltaTime.toFixed(2)}s - using previous speed`);
-                speed = window.lastCalculatedSpeed || 0;
-            }
-        } else {
-            console.log('🔄 [SPEED CALC] First GPS position - no speed calculation yet');
+            console.log(`📐 [DISTANCE] Traveled: ${distance.toFixed(4)} km in ${deltaTime.toFixed(2)}s`);
         }
-        
-        // Store calculated speed for next iteration
-        window.lastCalculatedSpeed = speed;
 
         // Store current position for next calculation
         window.lastGPSPosition = { lat, lng };
@@ -307,14 +305,6 @@ function handleGPSData(message) {
         if (tracking && trackPoints.length > 0) {
             totalDistance += isNaN(distance) ? 0 : distance;
             totalTime += isNaN(deltaTime) ? 0 : deltaTime;
-
-            // Update speed statistics
-            if (!isNaN(speed) && speed > 0) {
-                speedStats.sum += speed;
-                speedStats.count++;
-                speedStats.max = Math.max(speedStats.max, speed);
-                speedStats.min = Math.min(speedStats.min, speed);
-            }
         } else if (!tracking) {
             // Reset metrics when tracking is not active
             totalDistance = 0;
@@ -323,8 +313,72 @@ function handleGPSData(message) {
 
         lastPointTime = currentTime;
         
+        // ✅ SPEED HANDLING: Check if GPS module speed is available
+        // If GPS speed topic hasn't sent data in the last 2 seconds, calculate fallback
+        const timeSinceLastGPSSpeed = window.lastGPSSpeedTime ? (currentTime - window.lastGPSSpeedTime) : Infinity;
+        
+        if (timeSinceLastGPSSpeed < 2000 && window.lastReceivedGPSSpeed !== undefined) {
+            // GPS module speed is fresh - use it
+            speed = window.lastReceivedGPSSpeed;
+            speedSource = 'GPS-Module';
+            console.log(`✅ [SPEED-SOURCE] Using fresh GPS module speed: ${speed.toFixed(2)} km/h (age: ${timeSinceLastGPSSpeed}ms)`);
+        } else {
+            // GPS speed is stale or missing - calculate Haversine fallback
+            if (deltaTime >= 0.5 && deltaTime <= 30 && distance > 0.0001) {
+                speed = (distance / deltaTime) * 3600; // Convert km/s to km/h
+                
+                // ✅ FIX: Validate speed is reasonable (prevent GPS noise spikes)
+                if (speed < 0) {
+                    console.warn(`⚠️ [HAVERSINE] Negative speed detected: ${speed.toFixed(2)} km/h, using 0`);
+                    speed = 0;
+                } else if (speed > 200) {
+                    console.warn(`⚠️ [HAVERSINE] Unrealistic speed detected: ${speed.toFixed(2)} km/h, using previous`);
+                    speed = window.lastCalculatedSpeed || 0;
+                }
+                
+                speedSource = 'Haversine-Fallback';
+                console.log(`⚠️ [SPEED-SOURCE] GPS speed unavailable/stale, using Haversine: ${speed.toFixed(2)} km/h`);
+            } else {
+                speed = window.lastCalculatedSpeed || 0;
+                speedSource = 'Previous-Value';
+                console.log(`⏰ [SPEED-SOURCE] Invalid calculation, using previous: ${speed.toFixed(2)} km/h`);
+            }
+        }
+        
+        // Store calculated speed for next iteration
+        window.lastCalculatedSpeed = speed;
+        window.lastSpeedSource = speedSource;
+        
+        // ✅ CRITICAL FIX: Update telemetry data manager with calculated speed
+        // This ensures the speed card in telemetry display shows the correct value
+        // IMPORTANT: Only update if this is more recent than last update
+        if (window.telemetryDataManager) {
+            const speedTelemetryData = {
+                speed: speed,
+                speed_source: speedSource, // Track where speed came from
+                gps_latitude: lat,
+                gps_longitude: lng,
+                timestamp: currentTime
+            };
+            
+            // ✅ FIX: Prevent race condition - only update if GPS position is fresher
+            // This prevents handleSpeedData from being overwritten by stale GPS data
+            const currentTelemetry = window.telemetryDataManager.getCurrentData();
+            const lastTelemetryUpdate = currentTelemetry.timestamp || 0;
+            
+            if (currentTime >= lastTelemetryUpdate - 100) {
+                // Allow update if within 100ms window (account for minor timing differences)
+                window.telemetryDataManager.updateTelemetry(speedTelemetryData);
+                console.log(`✅ [SPEED-FIX] Updated telemetryDataManager with speed: ${speed.toFixed(2)} km/h (source: ${speedSource})`);
+            } else {
+                console.log(`⏭️ [SPEED-FIX] Skipping update - telemetry data is fresher (${lastTelemetryUpdate - currentTime}ms newer)`);
+            }
+        } else {
+            console.warn('⚠️ [SPEED-FIX] telemetryDataManager not available yet');
+        }
+        
         // Update telemetry display with calculated speed and GPS coordinates
-        updateTelemetrySpeed(speed);
+        updateTelemetrySpeed(speed, speedSource);
         updateTelemetryGPS(lat, lng);
         
         // Update summary
@@ -447,20 +501,36 @@ function handleRelayStatus(status) {
 }
 
 function handleSpeedData(speed) {
-    if (!isNaN(speed)) {
-        // Update speed statistics
+    if (!isNaN(speed) && speed >= 0) {
+        const currentTime = Date.now();
+        
+        // ✅ Store GPS speed globally with timestamp - will be prioritized over Haversine calculation
+        window.lastReceivedGPSSpeed = speed;
+        window.lastGPSSpeedTime = currentTime; // Track freshness
+        console.log(`📡 [GPS-SPEED] Received from ESP32 GPS module: ${speed.toFixed(2)} km/h (timestamp: ${currentTime})`);
+        
+        // Update speed statistics (only count GPS module speed, not Haversine)
         speedStats.sum += speed;
         speedStats.count++;
         speedStats.max = Math.max(speedStats.max, speed);
         speedStats.min = Math.min(speedStats.min, speed);
 
-        // Update telemetry display with MQTT speed data
-        updateTelemetrySpeed(speed);
+        // Update telemetry display with GPS speed data
+        updateTelemetrySpeed(speed, 'GPS-Module');
+        
+        // Update telemetry data manager
+        if (window.telemetryDataManager) {
+            window.telemetryDataManager.updateTelemetry({
+                speed: speed,
+                speed_source: 'GPS-Module',
+                timestamp: currentTime
+            });
+        }
         
         // Update summary
         updateSummary(speed);
-        
-        console.log(`🏃 [MQTT] Speed: ${speed.toFixed(2)} km/h`);
+    } else {
+        console.warn(`⚠️ [GPS-SPEED] Invalid speed received: ${speed}`);
     }
 }
 
@@ -556,7 +626,7 @@ function toRad(deg) {
 // =============================================================================
 // TELEMETRY CARD UPDATE FUNCTIONS
 // =============================================================================
-function updateTelemetrySpeed(speed) {
+function updateTelemetrySpeed(speed, source = 'Unknown') {
     const speedElement = document.getElementById('telemetry-speed');
     const speedTrendElement = document.getElementById('speed-trend');
     
@@ -565,8 +635,19 @@ function updateTelemetrySpeed(speed) {
         const formattedSpeed = isNaN(speed) || speed < 0.1 ? '0.0' : speed.toFixed(1);
         speedElement.textContent = `${formattedSpeed} km/h`;
         
+        // Add tooltip to show speed source
+        speedElement.title = `Speed source: ${source}`;
+        
+        // ✅ FIX: Add visual indicator for fallback mode (less reliable)
+        speedElement.classList.remove('speed-low', 'speed-medium', 'speed-high', 'speed-fallback');
+        
+        // Warn user if using Haversine fallback (less accurate)
+        if (source === 'Haversine-Fallback' || source === 'Previous-Value') {
+            speedElement.classList.add('speed-fallback');
+            speedElement.title = `⚠️ ${source} (GPS speed unavailable - reduced accuracy)`;
+        }
+        
         // Add visual feedback for speed ranges
-        speedElement.classList.remove('speed-low', 'speed-medium', 'speed-high');
         if (speed > 50) {
             speedElement.classList.add('speed-high');
         } else if (speed > 10) {
@@ -582,7 +663,7 @@ function updateTelemetrySpeed(speed) {
             speedElement.style.animation = '';
         }
         
-        console.log(`🚀 [TELEMETRY] Speed display updated: ${formattedSpeed} km/h`);
+        console.log(`🚀 [TELEMETRY] Speed display updated: ${formattedSpeed} km/h (source: ${source})`);
     }
     
     // Update speed trend indicator

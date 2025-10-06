@@ -153,9 +153,10 @@ void loop() {
   float loadVoltage = busVoltage + shuntVoltage;
   float power_mW = loadVoltage * corrected_A;
 
-  Serial.print("Tegangan : "); Serial.print(loadVoltage); Serial.println(" V");
-  Serial.print("Arus     : "); Serial.print(corrected_A); Serial.println(" A");
-  Serial.print("Daya     : "); Serial.print(power_mW); Serial.println(" W");
+  Serial.println("==========================================");
+  Serial.print("Tegangan : "); Serial.print(loadVoltage, 2); Serial.println(" V");
+  Serial.print("Arus     : "); Serial.print(corrected_A, 2); Serial.println(" A");
+  Serial.print("Daya     : "); Serial.print(power_mW, 2); Serial.println(" W");
 
   // Relay control dengan emergency override
   if (emergencyState == "off") {
@@ -186,12 +187,28 @@ void loop() {
   if (gps.state.status >= 3) {
     double lat = gps.state.lat * 1e-7;
     double lng = gps.state.lng * 1e-7;
+    
+    // Get speed from GPS module (mm/s to km/h conversion)
+    // GPS speed is in mm/s, convert to km/h: (mm/s * 0.001 m/mm * 0.001 km/m * 3600 s/h)
+    float speed_kmh = (gps.state.speed_2d * 0.0036); // mm/s to km/h
+    
     String gpsJson = "{\"lat\":" + String(lat, 8) + ",\"lng\":" + String(lng, 8) + "}";
     client.publish("awikwokgps", gpsJson.c_str(), true);
-    Serial.println("GPS publish: " + gpsJson);
+    
+    // Publish speed separately (more reliable than Haversine calculation)
+    client.publish("awikwokkecepatan", String(speed_kmh, 2).c_str(), true);
+    
+    // Serial Monitor output dengan format konsisten
+    Serial.print("GPS Lat  : "); Serial.print(lat, 8); Serial.println("°");
+    Serial.print("GPS Lng  : "); Serial.print(lng, 8); Serial.println("°");
+    Serial.print("Kecepatan: "); Serial.print(speed_kmh, 2); Serial.println(" km/h");
+    Serial.print("GPS Fix  : Status "); Serial.println(gps.state.status);
   } else {
-    Serial.println("GPS belum fix, tidak publish ke MQTT");
+    Serial.print("GPS      : Belum fix (status: ");
+    Serial.print(gps.state.status);
+    Serial.println("), tidak publish ke MQTT");
   }
+  Serial.println("==========================================");
 
   // Kirim Telegram tiap 10 detik
   if (millis() - lastSendTime > sendInterval) {

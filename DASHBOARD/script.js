@@ -1134,6 +1134,10 @@ const connectionManager = new ConnectionManager();
 const telemetryDataManager = new TelemetryDataManager();
 const electricalStatsManager = new ElectricalStatsManager();
 
+// Make telemetryDataManager globally accessible for tracking-mqtt.js speed calculation
+window.telemetryDataManager = telemetryDataManager;
+console.log('✅ [GLOBAL] telemetryDataManager exposed to window for speed calculation integration');
+
 // Protective interval for electrical stats consistency
 setInterval(() => {
     if (electricalStatsManager) {
@@ -1611,6 +1615,16 @@ class TelemetryDisplay {
     
     updateDisplay(telemetryData) {
         try {
+            // Log incoming telemetry data for debugging
+            console.log('📊 [TELEMETRY-DISPLAY] Updating display with data:', {
+                speed: telemetryData.speed,
+                lat: telemetryData.gps_latitude,
+                lng: telemetryData.gps_longitude,
+                voltage: telemetryData.battery_voltage,
+                current: telemetryData.battery_current,
+                power: telemetryData.battery_power
+            });
+            
             // Update electrical monitoring stats FIRST
             electricalStatsManager.updateStats(telemetryData);
             
@@ -1636,8 +1650,18 @@ class TelemetryDisplay {
     }
     
     updateDataField(field, value, unit, decimals) {
-        const element = Utils.safeQuerySelector(`#${field}-value`);
-        if (!element) return;
+        let element = Utils.safeQuerySelector(`#${field}-value`);
+        
+        // Fallback for speed field - try alternative ID
+        if (!element && field === 'speed') {
+            element = Utils.safeQuerySelector('#telemetry-speed');
+            console.log('🔄 [TELEMETRY] Using fallback #telemetry-speed for speed display');
+        }
+        
+        if (!element) {
+            console.warn(`⚠️ [TELEMETRY] Element not found for field: ${field}`);
+            return;
+        }
 
         const unitSuffix = unit ? ` ${unit}` : '';
         const isCoordinate = field === 'longitude' || field === 'latitude';
@@ -1657,6 +1681,11 @@ class TelemetryDisplay {
         }
 
         element.textContent = displayValue;
+        
+        // Log speed updates for debugging
+        if (field === 'speed') {
+            console.log(`🚀 [TELEMETRY-DISPLAY] Speed updated to: ${displayValue}`);
+        }
         
         // Add animation class
         Utils.safeAddClass(element, 'animate-number');

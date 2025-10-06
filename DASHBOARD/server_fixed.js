@@ -898,6 +898,9 @@ async function convertMQTToTelemetry(mqttData) {
                 telemetryData.gps_latitude = data.gps_latitude;
                 telemetryData.gps_longitude = data.gps_longitude;
                 break;
+            case 'speed':
+                telemetryData.speed = data.speed;
+                break;
             case 'relay':
                 telemetryData.relay_status = data.relay_status;
                 break;
