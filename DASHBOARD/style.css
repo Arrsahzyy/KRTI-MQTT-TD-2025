@@ -331,6 +331,47 @@ body::-webkit-scrollbar {
     font-size: 14px;
 }
 
+/* Logout Button */
+.logout-button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    background: linear-gradient(135deg, rgba(239, 68, 68, 0.8) 0%, rgba(220, 38, 38, 0.8) 100%);
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    border-radius: 12px;
+    color: white;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    min-height: 42px;
+}
+
+.logout-button:hover {
+    background: linear-gradient(135deg, rgba(239, 68, 68, 1) 0%, rgba(220, 38, 38, 1) 100%);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(239, 68, 68, 0.4);
+}
+
+.logout-button:active {
+    transform: translateY(0);
+}
+
+.logout-button i {
+    font-size: 16px;
+}
+
+@media (max-width: 768px) {
+    .logout-button span {
+        display: none;
+    }
+    
+    .logout-button {
+        padding: 10px 14px;
+    }
+}
+
 /* Main Dashboard Layout - FIXED */
 .dashboard {
     display: grid;

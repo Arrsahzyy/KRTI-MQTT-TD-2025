@@ -73,6 +73,11 @@
                             <span class="bar bar4"></span>
                         </div>
                     </div>
+                    <!-- Logout Button -->
+                    <button id="logout-btn" class="logout-button" title="Logout" style="margin-left: 16px;">
+                        <i class="fas fa-sign-out-alt"></i>
+                        <span>Logout</span>
+                    </button>
                 </div>
                 <div class="system-time" id="system-time"></div>
             </div>
@@ -1389,6 +1394,36 @@
         
         // Control Panel System akan diinisialisasi oleh control-panel.js
         console.log('🎮 [CONTROL-PANEL] Waiting for Control Panel System initialization (fallback)...');
+        
+        // =============================================================================
+        // LOGOUT FUNCTIONALITY
+        // =============================================================================
+        const logoutBtn = document.getElementById('logout-btn');
+        if (logoutBtn) {
+            logoutBtn.addEventListener('click', async () => {
+                if (confirm('Apakah Anda yakin ingin logout?')) {
+                    try {
+                        const response = await fetch('/api/auth/logout', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json'
+                            }
+                        });
+                        
+                        const data = await response.json();
+                        
+                        if (data.success) {
+                            window.location.href = '/login.html';
+                        } else {
+                            alert('Gagal logout. Silakan coba lagi.');
+                        }
+                    } catch (error) {
+                        console.error('Logout error:', error);
+                        alert('Terjadi kesalahan saat logout.');
+                    }
+                }
+            });
+        }
     }
     </script>
 </body>

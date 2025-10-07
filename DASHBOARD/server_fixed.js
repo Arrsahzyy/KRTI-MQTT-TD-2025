@@ -26,6 +26,13 @@ const Joi = require('joi');
 const EventEmitter = require('events');
 const MQTTBridge = require('./mqtt-client');
 
+// Authentication Dependencies
+const session = require('express-session');
+const SQLiteStore = require('connect-sqlite3')(session);
+const AuthDatabase = require('./auth-db');
+const { requireAuth, requireAdmin, checkAuth, redirectIfAuthenticated } = require('./auth-middleware');
+require('dotenv').config();
+
 // =============================================================================
 // ENVIRONMENT CONFIGURATION
 // =============================================================================
@@ -39,6 +46,7 @@ const CONFIG = {
             process.env.ALLOWED_ORIGINS.split(',') : 
             ['http://localhost:3003', 'http://127.0.0.1:3003'],
         JWT_SECRET: process.env.JWT_SECRET || 'your-secret-key-change-in-production',
+        SESSION_SECRET: process.env.SESSION_SECRET || 'uav-dashboard-secret-krti-2025-change-in-production',
         MAX_CONNECTIONS_PER_IP: parseInt(process.env.MAX_CONNECTIONS_PER_IP) || 10,
         RATE_LIMIT_WINDOW: parseInt(process.env.RATE_LIMIT_WINDOW) || 60000, // 1 minute
         RATE_LIMIT_MAX: parseInt(process.env.RATE_LIMIT_MAX) || 100
@@ -666,7 +674,7 @@ const corsOptions = {
         }
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
-    credentials: false,
+    credentials: true, // Allow credentials (cookies, sessions)
     optionsSuccessStatus: 200
 };
 
@@ -703,6 +711,33 @@ app.use(express.urlencoded({
     extended: true, 
     limit: CONFIG.TELEMETRY.MAX_PAYLOAD_SIZE 
 }));
+
+// =============================================================================
+// SESSION & AUTHENTICATION SETUP
+// =============================================================================
+// Initialize Authentication Database
+const authDB = new AuthDatabase();
+
+// Session configuration
+app.use(session({
+    store: new SQLiteStore({
+        db: 'sessions.db',
+        dir: __dirname
+    }),
+    secret: CONFIG.SECURITY.SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        secure: CONFIG.ENVIRONMENT === 'production', // HTTPS only in production
+        httpOnly: true,
+        maxAge: 24 * 60 * 60 * 1000, // 24 hours
+        sameSite: 'lax'
+    },
+    name: 'uav.session.id' // Custom session cookie name
+}));
+
+// Add authentication check middleware globally
+app.use(checkAuth);
 
 // Request logging middleware
 app.use((req, res, next) => {
@@ -1005,7 +1040,317 @@ function handleElectricalDataBuffer(telemetryData) {
     return shouldBroadcast;
 }
 
-// Static file serving
+// =============================================================================
+// AUTHENTICATION ROUTES
+// =============================================================================
+
+// Login page (public)
+app.get('/login.html', redirectIfAuthenticated, (req, res) => {
+    res.sendFile(path.join(__dirname, 'login.html'));
+});
+
+// Auth status check
+app.get('/api/auth/status', (req, res) => {
+    if (req.session && (req.session.userId || req.session.bypassCode)) {
+        res.json({
+            authenticated: true,
+            user: {
+                id: req.session.userId,
+                username: req.session.username,
+                role: req.session.role,
+                bypassCode: !!req.session.bypassCode
+            }
+        });
+    } else {
+        res.json({ authenticated: false });
+    }
+});
+
+// Login endpoint
+app.post('/api/auth/login', async (req, res) => {
+    try {
+        const { username, password } = req.body;
+        
+        if (!username || !password) {
+            return res.status(400).json({
+                success: false,
+                message: 'Username dan password harus diisi'
+            });
+        }
+        
+        const result = authDB.verifyUser(username, password);
+        
+        if (result.success) {
+            // Set session
+            req.session.userId = result.user.id;
+            req.session.username = result.user.username;
+            req.session.role = result.user.role;
+            req.session.fullName = result.user.fullName;
+            
+            // Log login attempt
+            authDB.logLoginAttempt(
+                username,
+                'standard',
+                req.ip,
+                req.get('User-Agent'),
+                true,
+                result.user.id
+            );
+            
+            logger.info('Auth', 'User logged in', { username, role: result.user.role });
+            
+            res.json({
+                success: true,
+                message: 'Login berhasil',
+                user: {
+                    username: result.user.username,
+                    fullName: result.user.fullName,
+                    role: result.user.role
+                }
+            });
+        } else {
+            // Log failed login attempt
+            authDB.logLoginAttempt(
+                username,
+                'standard',
+                req.ip,
+                req.get('User-Agent'),
+                false
+            );
+            
+            logger.warn('Auth', 'Login failed', { username });
+            
+            res.status(401).json({
+                success: false,
+                message: result.message
+            });
+        }
+    } catch (error) {
+        logger.error('Auth', 'Login error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// Bypass code login endpoint
+app.post('/api/auth/bypass', async (req, res) => {
+    try {
+        const { code } = req.body;
+        
+        if (!code) {
+            return res.status(400).json({
+                success: false,
+                message: 'Bypass code harus diisi'
+            });
+        }
+        
+        const result = authDB.verifyBypassCode(code.toUpperCase());
+        
+        if (result.success) {
+            // Set session with bypass code
+            req.session.bypassCode = result.bypassCode.code;
+            req.session.bypassCodeId = result.bypassCode.id;
+            req.session.role = 'viewer';
+            req.session.username = `Bypass-${result.bypassCode.code}`;
+            
+            // Log bypass login
+            authDB.logLoginAttempt(
+                `Bypass-${result.bypassCode.code}`,
+                'bypass',
+                req.ip,
+                req.get('User-Agent'),
+                true,
+                null
+            );
+            
+            logger.info('Auth', 'Bypass code used', { code: result.bypassCode.code });
+            
+            res.json({
+                success: true,
+                message: 'Akses disetujui',
+                description: result.bypassCode.description
+            });
+        } else {
+            // Log failed bypass attempt
+            authDB.logLoginAttempt(
+                `Failed-Bypass-${code}`,
+                'bypass',
+                req.ip,
+                req.get('User-Agent'),
+                false
+            );
+            
+            logger.warn('Auth', 'Invalid bypass code', { code });
+            
+            res.status(401).json({
+                success: false,
+                message: result.message
+            });
+        }
+    } catch (error) {
+        logger.error('Auth', 'Bypass login error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// Logout endpoint
+app.post('/api/auth/logout', (req, res) => {
+    const username = req.session?.username;
+    
+    req.session.destroy((err) => {
+        if (err) {
+            logger.error('Auth', 'Logout error', { error: err.message });
+            return res.status(500).json({
+                success: false,
+                message: 'Gagal logout'
+            });
+        }
+        
+        logger.info('Auth', 'User logged out', { username });
+        
+        res.json({
+            success: true,
+            message: 'Logout berhasil'
+        });
+    });
+});
+
+// Register new user (admin only)
+app.post('/api/auth/register', requireAdmin, async (req, res) => {
+    try {
+        const { username, password, fullName, role } = req.body;
+        
+        if (!username || !password) {
+            return res.status(400).json({
+                success: false,
+                message: 'Username dan password harus diisi'
+            });
+        }
+        
+        const result = authDB.registerUser(username, password, fullName, role);
+        
+        if (result.success) {
+            logger.info('Auth', 'New user registered', { username, role });
+        }
+        
+        res.json(result);
+    } catch (error) {
+        logger.error('Auth', 'Registration error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// Get all users (admin only)
+app.get('/api/auth/users', requireAdmin, (req, res) => {
+    try {
+        const users = authDB.getAllUsers();
+        res.json({ success: true, users });
+    } catch (error) {
+        logger.error('Auth', 'Get users error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// Get login history (admin only)
+app.get('/api/auth/history', requireAdmin, (req, res) => {
+    try {
+        const limit = parseInt(req.query.limit) || 100;
+        const history = authDB.getLoginHistory(limit);
+        res.json({ success: true, history });
+    } catch (error) {
+        logger.error('Auth', 'Get history error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// Create bypass code (admin only)
+app.post('/api/auth/bypass-codes', requireAdmin, async (req, res) => {
+    try {
+        const { code, description, expiresAt, maxUsage } = req.body;
+        
+        const result = authDB.createBypassCode(code, description, expiresAt, maxUsage);
+        
+        if (result.success) {
+            logger.info('Auth', 'Bypass code created', { code: result.code });
+        }
+        
+        res.json(result);
+    } catch (error) {
+        logger.error('Auth', 'Create bypass code error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// Get all bypass codes (admin only)
+app.get('/api/auth/bypass-codes', requireAdmin, (req, res) => {
+    try {
+        const codes = authDB.getAllBypassCodes();
+        res.json({ success: true, codes });
+    } catch (error) {
+        logger.error('Auth', 'Get bypass codes error', { error: error.message });
+        res.status(500).json({
+            success: false,
+            message: 'Terjadi kesalahan sistem'
+        });
+    }
+});
+
+// =============================================================================
+// STATIC FILE SERVING WITH AUTHENTICATION
+// =============================================================================
+// Allow public access to specific files only
+const publicFiles = [
+    '/login.html',
+    '/style.css',
+    '/assets/logo swarnakasa.png'
+];
+
+// Custom static file middleware with auth protection
+app.use((req, res, next) => {
+    // Check if it's a public file
+    if (publicFiles.some(file => req.path === file || req.path.startsWith('/assets/'))) {
+        return next();
+    }
+    
+    // Check authentication for all other files
+    if (req.session && (req.session.userId || req.session.bypassCode)) {
+        return next();
+    }
+    
+    // Not authenticated - redirect to login for HTML files
+    if (req.path.endsWith('.html') || req.path === '/' || !req.path.includes('.')) {
+        return res.redirect('/login.html');
+    }
+    
+    // For API calls, return 401
+    if (req.path.startsWith('/api/') && !req.path.startsWith('/api/auth/')) {
+        return res.status(401).json({
+            success: false,
+            message: 'Authentication required'
+        });
+    }
+    
+    next();
+});
+
+// Serve static files
 app.use(express.static(__dirname, {
     etag: false,
     lastModified: false,
@@ -1016,18 +1361,21 @@ app.use(express.static(__dirname, {
 // ENHANCED API ROUTES WITH VALIDATION
 // =============================================================================
 
-// Root route
-app.get('/', (req, res) => {
+// Root route - PROTECTED
+app.get('/', requireAuth, (req, res) => {
     try {
         res.sendFile(path.join(__dirname, 'index.html'));
-        logger.debug('HTTP', 'Dashboard served', { ip: req.ip });
+        logger.debug('HTTP', 'Dashboard served', { 
+            ip: req.ip,
+            user: req.session?.username 
+        });
     } catch (error) {
         logger.error('HTTP', 'Failed to serve dashboard', { error: error.message });
         res.status(500).json({ error: 'Internal server error' });
     }
 });
 
-// Health check endpoint
+// Health check endpoint (public for monitoring)
 app.get('/api/health', async (req, res) => {
     try {
         const stats = await serverState.getStats();
@@ -1061,8 +1409,8 @@ app.get('/api/health', async (req, res) => {
     }
 });
 
-// Get current telemetry with caching
-app.get('/api/telemetry', async (req, res) => {
+// Get current telemetry with caching - PROTECTED
+app.get('/api/telemetry', requireAuth, async (req, res) => {
     try {
         const stats = await serverState.getStats();
         
@@ -1164,7 +1512,8 @@ app.post('/api/telemetry', async (req, res) => {
 });
 
 // Send command with validation
-app.post('/api/command', async (req, res) => {
+// Command endpoint with validation - PROTECTED
+app.post('/api/command', requireAuth, async (req, res) => {
     try {
         const { error, value } = schemas.command.validate(req.body);
         if (error) {
@@ -1228,8 +1577,8 @@ app.post('/api/command', async (req, res) => {
     }
 });
 
-// System statistics
-app.get('/api/stats', async (req, res) => {
+// System statistics - PROTECTED
+app.get('/api/stats', requireAuth, async (req, res) => {
     try {
         const stats = await serverState.getStats();
         
@@ -1288,8 +1637,8 @@ app.get('/api/stats', async (req, res) => {
     }
 });
 
-// Get MQTT status and telemetry data
-app.get('/api/mqtt/status', async (req, res) => {
+// Get MQTT status and telemetry data - PROTECTED
+app.get('/api/mqtt/status', requireAuth, async (req, res) => {
     try {
         if (!mqttBridge) {
             return res.json({
@@ -1327,8 +1676,8 @@ app.get('/api/mqtt/status', async (req, res) => {
     }
 });
 
-// Send emergency command via MQTT  
-app.post('/api/mqtt/emergency', async (req, res) => {
+// Send emergency command via MQTT - PROTECTED
+app.post('/api/mqtt/emergency', requireAuth, async (req, res) => {
     try {
         const { action } = req.body;
         
