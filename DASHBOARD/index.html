@@ -129,6 +129,56 @@
                         <button class="map-btn" id="toggle-path" title="Toggle Flight Path">
                             <i class="fas fa-route"></i>
                         </button>
+                        <button class="map-btn" id="toggle-layers" title="Change Map Layer">
+                            <i class="fas fa-layer-group"></i>
+                        </button>
+                    </div>
+                    <!-- Map Layer Selector Panel -->
+                    <div class="map-layer-panel" id="map-layer-panel">
+                        <div class="layer-panel-header">
+                            <h4><i class="fas fa-map"></i> Jenis Peta</h4>
+                        </div>
+                        <div class="layer-options">
+                            <div class="layer-option active" data-layer="streets">
+                                <div class="layer-preview">
+                                    <i class="fas fa-map"></i>
+                                </div>
+                                <div class="layer-info">
+                                    <div class="layer-name">Peta Jalan</div>
+                                    <div class="layer-desc">Standar dengan jalan</div>
+                                </div>
+                                <div class="layer-check">
+                                    <i class="fas fa-check-circle"></i>
+                                </div>
+                            </div>
+                            <div class="layer-option" data-layer="satellite">
+                                <div class="layer-preview">
+                                    <i class="fas fa-satellite"></i>
+                                </div>
+                                <div class="layer-info">
+                                    <div class="layer-name">Satelit</div>
+                                    <div class="layer-desc">Citra satelit real</div>
+                                </div>
+                                <div class="layer-check">
+                                    <i class="fas fa-check-circle"></i>
+                                </div>
+                            </div>
+                            <div class="layer-option" data-layer="terrain">
+                                <div class="layer-preview">
+                                    <i class="fas fa-mountain"></i>
+                                </div>
+                                <div class="layer-info">
+                                    <div class="layer-name">Terrain</div>
+                                    <div class="layer-desc">Relief & ketinggian</div>
+                                </div>
+                                <div class="layer-check">
+                                    <i class="fas fa-check-circle"></i>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="layer-panel-footer">
+                            <small><i class="fas fa-info-circle"></i> Klik untuk ganti jenis peta</small>
+                        </div>
                     </div>
                     <!-- Map Status Indicator -->
                     <div class="map-status">

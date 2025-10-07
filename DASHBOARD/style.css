@@ -633,6 +633,150 @@ body::-webkit-scrollbar {
     box-shadow: 0 0 8px var(--state-success);
 }
 
+/* Map Layer Switcher Panel */
+.map-layer-panel {
+    position: absolute;
+    top: 60px;
+    right: 15px;
+    width: 280px;
+    background: rgba(15, 39, 71, 0.98);
+    border: 1px solid rgba(230, 199, 14, 0.5);
+    border-radius: 12px;
+    backdrop-filter: blur(15px);
+    z-index: var(--z-map-controls);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-10px) scale(0.95);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+
+.map-layer-panel.show {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+}
+
+.layer-panel-header {
+    padding: 15px;
+    border-bottom: 1px solid rgba(230, 199, 14, 0.2);
+    background: linear-gradient(135deg, rgba(30, 58, 138, 0.3), rgba(15, 39, 71, 0.3));
+}
+
+.layer-panel-header h4 {
+    margin: 0;
+    color: var(--accent-gold);
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.layer-panel-header i {
+    font-size: 16px;
+}
+
+.layer-options {
+    padding: 10px;
+}
+
+.layer-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    margin-bottom: 8px;
+    background: rgba(20, 46, 85, 0.4);
+    border: 2px solid transparent;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+}
+
+.layer-option:last-child {
+    margin-bottom: 0;
+}
+
+.layer-option:hover {
+    background: rgba(30, 58, 138, 0.5);
+    border-color: rgba(230, 199, 14, 0.3);
+    transform: translateX(3px);
+}
+
+.layer-option.active {
+    background: rgba(30, 58, 138, 0.7);
+    border-color: var(--accent-gold);
+    box-shadow: 0 0 15px rgba(230, 199, 14, 0.2);
+}
+
+.layer-preview {
+    width: 40px;
+    height: 40px;
+    background: rgba(11, 31, 58, 0.8);
+    border: 1px solid rgba(230, 199, 14, 0.3);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.layer-preview i {
+    font-size: 18px;
+    color: var(--accent-gold);
+}
+
+.layer-option.active .layer-preview {
+    background: rgba(230, 199, 14, 0.2);
+    border-color: var(--accent-gold);
+}
+
+.layer-info {
+    flex: 1;
+}
+
+.layer-name {
+    font-weight: 600;
+    color: var(--text-primary);
+    font-size: 13px;
+    margin-bottom: 2px;
+}
+
+.layer-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.layer-check {
+    color: var(--accent-gold);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.layer-option.active .layer-check {
+    opacity: 1;
+}
+
+.layer-panel-footer {
+    padding: 10px 15px;
+    border-top: 1px solid rgba(230, 199, 14, 0.2);
+    background: rgba(11, 31, 58, 0.5);
+    border-radius: 0 0 12px 12px;
+}
+
+.layer-panel-footer small {
+    color: var(--text-muted);
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.layer-panel-footer i {
+    color: var(--accent-gold);
+}
+
 /* Center Panel - Power Graph & Data - FIXED */
 .center-panel {
     display: flex;

@@ -44,7 +44,7 @@ const CLIENT_CONFIG = {
     
     // Map settings
     MAP: {
-        DEFAULT_CENTER: [-5.358400, 105.311700], // ITERA Lampung
+        DEFAULT_CENTER: [-0.916186113900741, 100.45894086592043], // Updated coordinates: 0°54'58.3"S 100°27'32.2"E
         DEFAULT_ZOOM: 15,
         MAX_ZOOM: 20,
         MIN_ZOOM: 10,
@@ -1826,6 +1826,13 @@ class UAVDashboard {
         if (connectionMode) {
             const currentData = telemetryDataManager.getCurrentData();
             connectionMode.textContent = currentData.connection_type || 'None';
+        }
+        
+        // Update client count in footer based on ESP32 connection status
+        const clientCount = Utils.safeQuerySelector('#client-count');
+        if (clientCount) {
+            const connectedClients = status === 'connected' ? 1 : 0;
+            clientCount.textContent = `${connectedClients} client${connectedClients !== 1 ? 's' : ''} connected`;
         }
     }
     

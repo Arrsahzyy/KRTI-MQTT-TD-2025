@@ -44,7 +44,7 @@ const CLIENT_CONFIG = {
     
     // Map settings
     MAP: {
-        DEFAULT_CENTER: [-4.611611, 105.232861], // Updated coordinates: 4°36'41.8"S 105°13'58.3"E
+        DEFAULT_CENTER: [-0.916186113900741, 100.45894086592043], // Updated coordinates: 0°54'58.3"S 100°27'32.2"E
         DEFAULT_ZOOM: 15,
         MAX_ZOOM: 20,
         MIN_ZOOM: 10,
@@ -1286,6 +1286,14 @@ class FlightMap {
         this.flightPath = [];
         this.pathPolyline = null;
         this.isInitialized = false;
+        
+        // Map layers - ringan dan cepat
+        this.layers = {
+            streets: null,
+            satellite: null,
+            terrain: null
+        };
+        this.currentLayer = 'streets';
     }
     
     async initialize() {
@@ -1308,19 +1316,21 @@ class FlightMap {
                 zoomControl: false // We'll add custom controls
             });
             
-            // Add tile layer
-            L.tileLayer(CLIENT_CONFIG.MAP.TILE_URL, {
-                attribution: '© OpenStreetMap contributors'
-            }).addTo(this.map);
+            // Initialize all tile layers (ringan - hanya load saat digunakan)
+            this.initializeLayers();
+            
+            // Set default layer
+            this.switchLayer('streets');
             
             // Add home marker
             this.addHomeMarker();
             
-            // Setup map controls
+            // Setup map controls (termasuk layer switcher)
             this.setupControls();
+            this.setupLayerSwitcher();
             
             this.isInitialized = true;
-            console.log('✅ Flight map initialized successfully');
+            console.log('✅ Flight map initialized successfully with multi-layer support');
             // Tampilkan ikon UAV awal pada posisi default
             const [defLat, defLng] = CLIENT_CONFIG.MAP.DEFAULT_CENTER;
             this.updateUAVPosition(defLat, defLng);
@@ -1345,6 +1355,93 @@ class FlightMap {
             // Don't throw error, allow dashboard to continue
             this.isInitialized = false;
         }
+    }
+    
+    initializeLayers() {
+        // 1. Streets/Default - OpenStreetMap (paling ringan, cache bagus)
+        this.layers.streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap',
+            maxZoom: 19,
+            subdomains: ['a', 'b', 'c']
+        });
+        
+        // 2. Satellite - Esri World Imagery (ringan, tiles kecil)
+        this.layers.satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: '© Esri',
+            maxZoom: 18
+        });
+        
+        // 3. Terrain - Stamen Terrain (reliable, no CORS issues, ringan)
+        // Alternative: menggunakan Stadia Maps yang lebih stabil
+        this.layers.terrain = L.tileLayer('https://tiles.stadiamaps.com/tiles/stamen_terrain/{z}/{x}/{y}.png', {
+            attribution: '© Stamen Design, © Stadia Maps',
+            maxZoom: 18,
+            errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' // Grey fallback
+        });
+        
+        console.log('✅ Map layers initialized (streets, satellite, terrain)');
+    }
+    
+    switchLayer(layerName) {
+        if (!this.layers[layerName]) {
+            console.warn(`⚠️ Layer '${layerName}' not found, using streets`);
+            layerName = 'streets';
+        }
+        
+        // Remove current layer
+        if (this.currentLayer && this.layers[this.currentLayer]) {
+            this.map.removeLayer(this.layers[this.currentLayer]);
+        }
+        
+        // Add new layer
+        this.layers[layerName].addTo(this.map);
+        this.currentLayer = layerName;
+        
+        console.log(`🗺️ Map layer switched to: ${layerName}`);
+    }
+    
+    setupLayerSwitcher() {
+        const toggleBtn = document.getElementById('toggle-layers');
+        const layerPanel = document.getElementById('map-layer-panel');
+        const layerOptions = document.querySelectorAll('.layer-option');
+        
+        if (!toggleBtn || !layerPanel) return;
+        
+        // Toggle panel visibility
+        toggleBtn.addEventListener('click', () => {
+            layerPanel.classList.toggle('show');
+        });
+        
+        // Close panel when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!layerPanel.contains(e.target) && !toggleBtn.contains(e.target)) {
+                layerPanel.classList.remove('show');
+            }
+        });
+        
+        // Layer option click handlers
+        layerOptions.forEach(option => {
+            option.addEventListener('click', () => {
+                const selectedLayer = option.getAttribute('data-layer');
+                
+                // Update active state
+                layerOptions.forEach(opt => opt.classList.remove('active'));
+                option.classList.add('active');
+                
+                // Switch map layer
+                this.switchLayer(selectedLayer);
+                
+                // Close panel after selection
+                setTimeout(() => {
+                    layerPanel.classList.remove('show');
+                }, 300);
+                
+                // Log activity
+                console.log(`📍 User switched map to: ${selectedLayer}`);
+            });
+        });
+        
+        console.log('✅ Layer switcher controls initialized');
     }
     
     addHomeMarker() {
@@ -1959,6 +2056,13 @@ class UAVDashboard {
         if (connectionMode) {
             const currentData = telemetryDataManager.getCurrentData();
             connectionMode.textContent = currentData.connection_type || 'None';
+        }
+        
+        // Update client count in footer based on ESP32 connection status
+        const clientCount = Utils.safeQuerySelector('#client-count');
+        if (clientCount) {
+            const connectedClients = status === 'connected' ? 1 : 0;
+            clientCount.textContent = `${connectedClients} client${connectedClients !== 1 ? 's' : ''} connected`;
         }
     }
     

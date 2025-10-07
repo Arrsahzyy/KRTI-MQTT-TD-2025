@@ -59,8 +59,8 @@ const CONFIG = {
         ENABLED: false, // Matikan dummy data
         INTERVAL: parseInt(process.env.DUMMY_DATA_INTERVAL) || 2000,
         GPS_BASE: {
-            latitude: parseFloat(process.env.GPS_BASE_LAT) || -4.628431,
-            longitude: parseFloat(process.env.GPS_BASE_LNG) || 105.2190444
+            latitude: parseFloat(process.env.GPS_BASE_LAT) || -0.916186113900741,
+            longitude: parseFloat(process.env.GPS_BASE_LNG) || 100.45894086592043
         },
         MOVEMENT_RANGE: parseFloat(process.env.GPS_MOVEMENT_RANGE) || 0.001
     },
