@@ -31,6 +31,7 @@ const session = require('express-session');
 const SQLiteStore = require('connect-sqlite3')(session);
 const AuthDatabase = require('./auth-db');
 const { requireAuth, requireAdmin, checkAuth, redirectIfAuthenticated } = require('./auth-middleware');
+const ConnectionQuotaManager = require('./connection-quota-manager');
 require('dotenv').config();
 
 // =============================================================================
@@ -636,6 +637,16 @@ const serverState = new ServerState();
 const deduplicationManager = new DeduplicationManager(CONFIG.TELEMETRY.DEDUP_WINDOW_MS);
 const dummyDataGenerator = new DummyDataGenerator(serverState, logger);
 const telemetryCircuitBreaker = new CircuitBreaker({ failureThreshold: 5 });
+
+// Initialize Connection Quota Manager
+const connectionQuotaManager = new ConnectionQuotaManager({
+    bypassQuota: 25,   // Maximum 25 concurrent connections for bypass code (Juri)
+    standardQuota: 20  // Maximum 20 concurrent connections for username/password (Tim)
+});
+logger.info('QuotaManager', 'Connection quotas initialized', {
+    bypass: 25,
+    standard: 20
+});
 
 // Initialize MQTT Bridge for ESP32 integration
 let mqttBridge = null;
@@ -1312,6 +1323,41 @@ app.get('/api/auth/bypass-codes', requireAdmin, (req, res) => {
     }
 });
 
+// Get connection quota status - PROTECTED
+app.get('/api/quota/status', requireAuth, (req, res) => {
+    try {
+        const quotaStatus = connectionQuotaManager.getQuotaStatus();
+        res.json({
+            success: true,
+            quota: quotaStatus
+        });
+    } catch (error) {
+        logger.error('API', 'Error getting quota status', { error: error.message });
+        res.status(500).json({
+            success: false,
+            error: 'Failed to retrieve quota status'
+        });
+    }
+});
+
+// Get all active connections - ADMIN ONLY
+app.get('/api/quota/connections', requireAdmin, (req, res) => {
+    try {
+        const allConnections = connectionQuotaManager.getAllConnections();
+        res.json({
+            success: true,
+            connections: allConnections,
+            count: allConnections.length
+        });
+    } catch (error) {
+        logger.error('API', 'Error getting active connections', { error: error.message });
+        res.status(500).json({
+            success: false,
+            error: 'Failed to retrieve active connections'
+        });
+    }
+});
+
 // =============================================================================
 // STATIC FILE SERVING WITH AUTHENTICATION
 // =============================================================================
@@ -1717,15 +1763,91 @@ app.post('/api/mqtt/emergency', requireAuth, async (req, res) => {
 });
 
 // =============================================================================
-// ENHANCED SOCKET.IO EVENT HANDLERS
+// ENHANCED SOCKET.IO EVENT HANDLERS WITH QUOTA MANAGEMENT
 // =============================================================================
+io.use((socket, next) => {
+    // Get session from socket request
+    const session = socket.request.session;
+    
+    // Check if user is authenticated
+    if (!session || (!session.userId && !session.bypassCode)) {
+        logger.warn('Socket', 'Unauthenticated connection attempt rejected', {
+            socketId: socket.id,
+            ip: socket.request.connection.remoteAddress
+        });
+        return next(new Error('Authentication required'));
+    }
+    
+    // Determine login method
+    const loginMethod = session.bypassCode ? 'bypass' : 'standard';
+    
+    // Check quota
+    const quotaCheck = connectionQuotaManager.canConnect(loginMethod, session);
+    
+    if (!quotaCheck.allowed) {
+        logger.warn('Socket', 'Connection rejected - quota exceeded', {
+            socketId: socket.id,
+            loginMethod,
+            current: quotaCheck.current,
+            max: quotaCheck.max,
+            reason: quotaCheck.reason
+        });
+        
+        // Send quota exceeded error to client
+        socket.emit('quotaExceeded', {
+            error: quotaCheck.reason,
+            current: quotaCheck.current,
+            max: quotaCheck.max,
+            waitingPosition: quotaCheck.waitingPosition,
+            loginMethod: loginMethod === 'bypass' ? 'Bypass Code (Juri)' : 'Username/Password (Tim)'
+        });
+        
+        return next(new Error(quotaCheck.reason));
+    }
+    
+    logger.info('Socket', 'Connection quota check passed', {
+        socketId: socket.id,
+        loginMethod,
+        current: quotaCheck.current,
+        max: quotaCheck.max,
+        remaining: quotaCheck.remaining
+    });
+    
+    next();
+});
+
 io.on('connection', async (socket) => {
+    // Get session from socket request
+    const session = socket.request.session;
+    const loginMethod = session.bypassCode ? 'bypass' : 'standard';
+    
     logger.info('Socket', 'New client connected', { 
         id: socket.id,
-        ip: socket.request.connection.remoteAddress 
+        ip: socket.request.connection.remoteAddress,
+        loginMethod,
+        username: session.username
     });
     
     try {
+        // Register connection with quota manager
+        const registered = connectionQuotaManager.registerConnection(
+            socket.id,
+            session,
+            {
+                ip: socket.request.connection.remoteAddress,
+                userAgent: socket.request.headers['user-agent']
+            }
+        );
+        
+        if (!registered) {
+            logger.error('Socket', 'Failed to register connection with quota manager', {
+                socketId: socket.id
+            });
+            socket.emit('error', { message: 'Failed to establish connection' });
+            socket.disconnect(true);
+            return;
+        }
+        
         // Add to web clients
         serverState.connections.webClients.add(socket.id);
         serverState.connections.currentConnections++;
@@ -1738,6 +1860,13 @@ io.on('connection', async (socket) => {
             ...stats.connections,
             isDummyData: dummyDataGenerator.isActive
         });
+        
+        // Send quota status to client
+        const quotaStatus = connectionQuotaManager.getQuotaStatus();
+        socket.emit('quotaStatus', quotaStatus);
+        
+        // Broadcast updated quota status to all clients
+        io.emit('quotaUpdate', quotaStatus);
         
         // Handle ESP32 device connection
         socket.on('esp32Connect', async (deviceInfo) => {
@@ -1776,6 +1905,11 @@ io.on('connection', async (socket) => {
             } catch (error) {
                 logger.error('ESP32', 'Error handling ESP32 connection', { error: error.message });
             }
+        });
+        
+        // Update activity on any message
+        socket.onAny(() => {
+            connectionQuotaManager.updateActivity(socket.id);
         });
         
         // Handle telemetry data with rate limiting
@@ -1882,6 +2016,15 @@ io.on('connection', async (socket) => {
                     id: socket.id, 
                     reason: reason 
                 });
+                
+                // Unregister from quota manager
+                const unregistered = connectionQuotaManager.unregisterConnection(socket.id);
+                
+                if (unregistered) {
+                    // Broadcast updated quota status
+                    const quotaStatus = connectionQuotaManager.getQuotaStatus();
+                    io.emit('quotaUpdate', quotaStatus);
+                }
                 
                 await serverState.withLock(async () => {
                     // Remove from web clients
