@@ -72,16 +72,16 @@ class AuthDatabase {
      */
     createDefaultAdmin() {
         try {
-            const existingAdmin = this.db.prepare('SELECT * FROM users WHERE username = ?').get('admin');
+            const existingAdmin = this.db.prepare('SELECT * FROM users WHERE username = ?').get('swarnakasa');
             
             if (!existingAdmin) {
-                const hashedPassword = bcrypt.hashSync('admin123', 10);
+                const hashedPassword = bcrypt.hashSync('swarnakasa', 10);
                 this.db.prepare(`
                     INSERT INTO users (username, password, full_name, role)
                     VALUES (?, ?, ?, ?)
-                `).run('admin', hashedPassword, 'Administrator', 'admin');
+                `).run('swarnakasa', hashedPassword, 'Swarnakasa ITERA', 'admin');
                 
-                console.log('✅ Default admin created - Username: admin, Password: admin123');
+                console.log('✅ Default admin created - Username: swarnakasa, Password: swarnakasa');
                 console.log('⚠️  PENTING: Ganti password default setelah login pertama!');
             }
         } catch (error) {
