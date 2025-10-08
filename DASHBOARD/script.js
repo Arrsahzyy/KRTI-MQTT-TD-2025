@@ -46,7 +46,7 @@ const CLIENT_CONFIG = {
     MAP: {
         DEFAULT_CENTER: [-0.916186113900741, 100.45894086592043], // Updated coordinates: 0°54'58.3"S 100°27'32.2"E
         DEFAULT_ZOOM: 15,
-        MAX_ZOOM: 20,
+        MAX_ZOOM: 19, // Matched to tile layer availability (OpenStreetMap supports up to 19, Satellite/Terrain up to 18)
         MIN_ZOOM: 10,
         TILE_URL: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
     }
@@ -1293,7 +1293,7 @@ class FlightMap {
             satellite: null,
             terrain: null
         };
-        this.currentLayer = 'streets';
+        this.currentLayer = 'satellite';
     }
     
     async initialize() {
@@ -1320,7 +1320,7 @@ class FlightMap {
             this.initializeLayers();
             
             // Set default layer
-            this.switchLayer('streets');
+            this.switchLayer('satellite');
             
             // Add home marker
             this.addHomeMarker();
@@ -1362,20 +1362,25 @@ class FlightMap {
         this.layers.streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '© OpenStreetMap',
             maxZoom: 19,
-            subdomains: ['a', 'b', 'c']
+            maxNativeZoom: 19, // Tiles actually exist up to zoom 19
+            subdomains: ['a', 'b', 'c'],
+            errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
         });
         
         // 2. Satellite - Esri World Imagery (ringan, tiles kecil)
         this.layers.satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
             attribution: '© Esri',
-            maxZoom: 18
+            maxZoom: 19, // Allow zoom to 19 for consistency
+            maxNativeZoom: 18, // But tiles only exist up to 18, will upscale from 18 to 19
+            errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
         });
         
         // 3. Terrain - Stamen Terrain (reliable, no CORS issues, ringan)
         // Alternative: menggunakan Stadia Maps yang lebih stabil
         this.layers.terrain = L.tileLayer('https://tiles.stadiamaps.com/tiles/stamen_terrain/{z}/{x}/{y}.png', {
             attribution: '© Stamen Design, © Stadia Maps',
-            maxZoom: 18,
+            maxZoom: 19, // Allow zoom to 19 for consistency
+            maxNativeZoom: 18, // But tiles only exist up to 18, will upscale from 18 to 19
             errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' // Grey fallback
         });
         
@@ -1393,8 +1398,21 @@ class FlightMap {
             this.map.removeLayer(this.layers[this.currentLayer]);
         }
         
-        // Add new layer
-        this.layers[layerName].addTo(this.map);
+        // Add new layer with error handling
+        const newLayer = this.layers[layerName];
+        
+        // Add tile error handler to catch failed tile loads
+        newLayer.on('tileerror', (error) => {
+            console.warn(`⚠️ Tile load error on ${layerName} layer:`, error);
+            // Leaflet will automatically use errorTileUrl if configured
+        });
+        
+        // Add tile load success handler for debugging
+        newLayer.on('tileload', () => {
+            // Tiles loading successfully (silent in production)
+        });
+        
+        newLayer.addTo(this.map);
         this.currentLayer = layerName;
         
         console.log(`🗺️ Map layer switched to: ${layerName}`);
@@ -1934,6 +1952,11 @@ class UAVDashboard {
             fullscreenBtn.addEventListener('click', this.toggleMapFullscreen.bind(this));
         }
         
+        const refreshBtn = Utils.safeQuerySelector('#refresh-map');
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', this.refreshDashboard.bind(this));
+        }
+        
         // Keyboard shortcuts
         document.addEventListener('keydown', (event) => {
             if (event.ctrlKey) {
@@ -2239,8 +2262,12 @@ class UAVDashboard {
         
         if (mapCard.classList.contains('fullscreen')) {
             Utils.safeRemoveClass(mapCard, 'fullscreen');
+            // Remove body class for fallback compatibility
+            document.body.classList.remove('map-fullscreen');
         } else {
             Utils.safeAddClass(mapCard, 'fullscreen');
+            // Add body class for fallback compatibility
+            document.body.classList.add('map-fullscreen');
         }
         
         // Resize map after transition

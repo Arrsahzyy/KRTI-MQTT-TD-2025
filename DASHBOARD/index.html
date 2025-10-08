@@ -102,6 +102,29 @@
         </div>
     </div>
 
+    <!-- Logout Confirmation Modal -->
+    <div id="logout-modal" class="modal-overlay" style="display: none;">
+        <div class="modal-container">
+            <div class="modal-content logout-modal">
+                <div class="modal-icon">
+                    <i class="fas fa-sign-out-alt"></i>
+                </div>
+                <h2 class="modal-title">Konfirmasi Logout</h2>
+                <p class="modal-message">Apakah Anda yakin ingin keluar dari dashboard?</p>
+                <div class="modal-actions">
+                    <button id="logout-cancel-btn" class="modal-btn btn-secondary">
+                        <i class="fas fa-times"></i>
+                        <span>Batal</span>
+                    </button>
+                    <button id="logout-confirm-btn" class="modal-btn btn-danger">
+                        <i class="fas fa-sign-out-alt"></i>
+                        <span>Ya, Logout</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Main Dashboard -->
     <main class="dashboard">
         <!-- Left Panel - Flight Path -->
@@ -1357,6 +1380,115 @@
         // Control Panel System akan diinisialisasi oleh control-panel.js
         // Kita hanya perlu memastikan event listener tersedia
         console.log('🎮 [CONTROL-PANEL] Waiting for Control Panel System initialization...');
+        
+        // =============================================================================
+        // LOGOUT FUNCTIONALITY - CRITICAL: Must be in DOMContentLoaded!
+        // =============================================================================
+        console.log('🚪 [LOGOUT] Initializing logout functionality...');
+        
+        const logoutBtn = document.getElementById('logout-btn');
+        const logoutModal = document.getElementById('logout-modal');
+        const logoutConfirmBtn = document.getElementById('logout-confirm-btn');
+        const logoutCancelBtn = document.getElementById('logout-cancel-btn');
+        
+        if (logoutBtn && logoutModal && logoutConfirmBtn && logoutCancelBtn) {
+            console.log('✅ [LOGOUT] All logout elements found');
+            
+            // Show modal when logout button clicked
+            logoutBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                console.log('🚪 [LOGOUT] Logout button clicked, showing modal...');
+                logoutModal.style.display = 'flex';
+                logoutModal.classList.remove('closing');
+            });
+            
+            // Cancel logout
+            logoutCancelBtn.addEventListener('click', () => {
+                console.log('🚪 [LOGOUT] Logout cancelled');
+                closeLogoutModal();
+            });
+            
+            // Close modal when clicking overlay
+            logoutModal.addEventListener('click', (e) => {
+                if (e.target === logoutModal) {
+                    console.log('🚪 [LOGOUT] Modal closed by clicking overlay');
+                    closeLogoutModal();
+                }
+            });
+            
+            // Confirm logout
+            logoutConfirmBtn.addEventListener('click', async () => {
+                console.log('🚪 [LOGOUT] User confirmed logout, sending request...');
+                
+                // Disable buttons during logout
+                logoutConfirmBtn.disabled = true;
+                logoutCancelBtn.disabled = true;
+                logoutConfirmBtn.classList.add('loading');
+                
+                try {
+                    const response = await fetch('/api/auth/logout', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        credentials: 'include' // Important for session cookies
+                    });
+                    
+                    console.log('🚪 [LOGOUT] Response status:', response.status);
+                    const data = await response.json();
+                    console.log('🚪 [LOGOUT] Response data:', data);
+                    
+                    if (data.success) {
+                        console.log('✅ [LOGOUT] Logout successful, redirecting to login...');
+                        
+                        // Add success feedback before redirect
+                        logoutConfirmBtn.classList.remove('loading');
+                        logoutConfirmBtn.innerHTML = '<i class="fas fa-check"></i><span>Berhasil!</span>';
+                        
+                        // Redirect after short delay
+                        setTimeout(() => {
+                            window.location.href = '/login.html';
+                        }, 800);
+                    } else {
+                        console.error('❌ [LOGOUT] Logout failed:', data.message);
+                        alert('Gagal logout. Silakan coba lagi.');
+                        
+                        // Re-enable buttons
+                        logoutConfirmBtn.disabled = false;
+                        logoutCancelBtn.disabled = false;
+                        logoutConfirmBtn.classList.remove('loading');
+                        closeLogoutModal();
+                    }
+                } catch (error) {
+                    console.error('❌ [LOGOUT] Logout error:', error);
+                    alert('Terjadi kesalahan saat logout.');
+                    
+                    // Re-enable buttons
+                    logoutConfirmBtn.disabled = false;
+                    logoutCancelBtn.disabled = false;
+                    logoutConfirmBtn.classList.remove('loading');
+                    closeLogoutModal();
+                }
+            });
+            
+            // Function to close modal with animation
+            function closeLogoutModal() {
+                logoutModal.classList.add('closing');
+                setTimeout(() => {
+                    logoutModal.style.display = 'none';
+                    logoutModal.classList.remove('closing');
+                }, 300);
+            }
+            
+            console.log('✅ [LOGOUT] Logout functionality initialized successfully');
+        } else {
+            console.error('❌ [LOGOUT] Missing logout elements:', {
+                logoutBtn: !!logoutBtn,
+                logoutModal: !!logoutModal,
+                logoutConfirmBtn: !!logoutConfirmBtn,
+                logoutCancelBtn: !!logoutCancelBtn
+            });
+        }
     });
     
     // Fallback initialization if DOM is already loaded
@@ -1395,35 +1527,7 @@
         // Control Panel System akan diinisialisasi oleh control-panel.js
         console.log('🎮 [CONTROL-PANEL] Waiting for Control Panel System initialization (fallback)...');
         
-        // =============================================================================
-        // LOGOUT FUNCTIONALITY
-        // =============================================================================
-        const logoutBtn = document.getElementById('logout-btn');
-        if (logoutBtn) {
-            logoutBtn.addEventListener('click', async () => {
-                if (confirm('Apakah Anda yakin ingin logout?')) {
-                    try {
-                        const response = await fetch('/api/auth/logout', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json'
-                            }
-                        });
-                        
-                        const data = await response.json();
-                        
-                        if (data.success) {
-                            window.location.href = '/login.html';
-                        } else {
-                            alert('Gagal logout. Silakan coba lagi.');
-                        }
-                    } catch (error) {
-                        console.error('Logout error:', error);
-                        alert('Terjadi kesalahan saat logout.');
-                    }
-                }
-            });
-        }
+        // NOTE: Logout functionality sudah dihandle di DOMContentLoaded listener
     }
     </script>
 </body>

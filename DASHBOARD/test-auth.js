@@ -10,7 +10,7 @@ const TEST_USER = {
     username: 'admin',
     password: 'admin123'
 };
-const TEST_BYPASS_CODE = 'KRTI2025-JUDGE';
+const TEST_BYPASS_CODE = 'KRTI2025';
 
 let sessionCookie = '';
 

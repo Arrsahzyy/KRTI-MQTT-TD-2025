@@ -94,15 +94,15 @@ class AuthDatabase {
      */
     createDefaultBypassCode() {
         try {
-            const existingCode = this.db.prepare('SELECT * FROM bypass_codes WHERE code = ?').get('KRTI2025-JUDGE');
+            const existingCode = this.db.prepare('SELECT * FROM bypass_codes WHERE code = ?').get('KRTI2025');
             
             if (!existingCode) {
                 this.db.prepare(`
                     INSERT INTO bypass_codes (code, description, is_active)
                     VALUES (?, ?, ?)
-                `).run('KRTI2025-JUDGE', 'Bypass code untuk Dewan Juri KRTI 2025', 1);
+                `).run('KRTI2025', 'Bypass code untuk Dewan Juri KRTI 2025', 1);
                 
-                console.log('✅ Default bypass code created: KRTI2025-JUDGE');
+                console.log('✅ Default bypass code created: KRTI2025');
             }
         } catch (error) {
             console.error('Error creating default bypass code:', error);
