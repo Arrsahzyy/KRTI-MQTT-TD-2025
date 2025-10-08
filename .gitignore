@@ -96,6 +96,8 @@ build/
 *.backup
 *.bak
 *_backup.*
+OLD_*
+backup_*/
 
 # Development files
 *.dev.js
